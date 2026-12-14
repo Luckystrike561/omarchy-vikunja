@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Take the plugin off the bar and remove the links install made, keeping the config"
+set -euo pipefail
+
+root=${MISE_PROJECT_ROOT:?run through mise run uninstall}
+config_dir=${XDG_CONFIG_HOME:-$HOME/.config}
+omp_dir=${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}
+
+# Only links into this checkout are ours to remove.
+unlink_ours() {
+  local target=$1
+  [[ -L $target && $(readlink "$target") == "$root"/* ]] || return 0
+  rm "$target"
+  echo "removed $target"
+}
+
+omarchy plugin disable "$PLUGIN_ID" || true
+unlink_ours "$config_dir/omarchy/plugins/$PLUGIN_ID"
+unlink_ours "$omp_dir/commands/vikunja-task.md"
+unlink_ours "$HOME/.local/bin/vikunja-tasks"
+omarchy-shell shell rescanPlugins

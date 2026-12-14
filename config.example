@@ -1,0 +1,18 @@
+# vikunja-tasks reads KEY=value lines from ~/.config/vikunja-tasks/config.
+# Values are taken verbatim: no quotes, no variables. A leading ~ is expanded in
+# paths. A variable set in the environment overrides its line here.
+
+VIKUNJA_URL=https://vikunja.home.perusse.fr
+
+# Prints the API token on stdout. It never reaches the command line of curl.
+VIKUNJA_TOKEN_COMMAND=mcp-secret VIKUNJA_TOKEN
+
+# Colon-separated folders whose git checkouts a task can target, first wins.
+# A task targets a repo through a repo:<name> label, or a project of that name.
+VIKUNJA_REPO_ROOTS=~/project:~/Projects:~/Work
+
+# Vikunja filter query for the tasks the panel lists.
+VIKUNJA_FILTER=done = false
+
+# Where a task without a repo runs, in a herdr workspace named after its project.
+VIKUNJA_SCRATCH_DIR=~

@@ -1,0 +1,38 @@
+min_version = "2026.9.2"
+
+[tools]
+bats = "1.14.0"
+jq = "1.8.2"
+shellcheck = "0.12.0"
+shfmt = "3.15.0"
+
+[env]
+PLUGIN_ID = "luckystrike561.vikunja"
+
+[tasks.lint]
+description = "Shellcheck, shfmt and the Omarchy manifest schema"
+run = [
+  "shellcheck bin/vikunja-tasks mise-tasks/* test/*.bats test/stubs/*",
+  "shfmt --diff --indent 2 --case-indent bin/vikunja-tasks mise-tasks test/stubs",
+  "omarchy plugin validate plugin",
+]
+
+[tasks.fmt]
+description = "Rewrite the shell sources with shfmt"
+run = "shfmt --write --indent 2 --case-indent bin/vikunja-tasks mise-tasks test/stubs"
+
+[tasks.test]
+description = "Run the bats suite against stubbed Vikunja, herdr and lazyworktree"
+run = "bats test"
+
+[tasks.look]
+description = "Render the bar widget with the current theme and list its QML errors"
+run = "omarchy agent look plugin plugin"
+
+[tasks.reload]
+description = "Force the running shell to reload every plugin"
+run = "omarchy-shell shell reloadPlugins"
+
+[tasks.check]
+description = "Everything CI would run"
+depends = ["lint", "test"]

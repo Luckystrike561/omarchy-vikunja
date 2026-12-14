@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+# Feeds the Omarchy Vikunja panel and hands one task to omp inside herdr. The
+# task's repo names the herdr workspace, a lazyworktree checkout of it is the
+# cwd of a new tab, and omp runs /vikunja-task there as the herdr agent
+# vikunja-<id>.
+set -euo pipefail
+shopt -s inherit_errexit
+
+readonly CONFIG_FILE=${VIKUNJA_TASKS_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/vikunja-tasks/config}
+readonly LOG_FILE=${XDG_STATE_HOME:-$HOME/.local/state}/vikunja-tasks/dispatch.log
+readonly CONFIG_KEYS=(VIKUNJA_URL VIKUNJA_TOKEN_COMMAND VIKUNJA_REPO_ROOTS VIKUNJA_FILTER VIKUNJA_SCRATCH_DIR)
+readonly HTTP_TIMEOUT_SECONDS=15
+readonly MAX_TITLE_CHARS=200
+readonly MAX_PREVIEW_CHARS=1200
+readonly MAX_TAB_LABEL_CHARS=40
+readonly MAX_INSTRUCTIONS_CHARS=2000
+readonly MAX_ERROR_BODY_CHARS=500
+readonly REPO_LABEL_PREFIX=repo:
+readonly AGENT_PREFIX=vikunja-
+readonly WORKTREE_PREFIX=vikunja-
+readonly SCRATCH_WORKSPACE_LABEL=vikunja
+
+# A task goes to the first repo named by one of its repo:<name> labels, else to
+# the repo named like its Vikunja project, else to the scratch directory.
+# shellcheck disable=SC2016 # jq variables, not shell ones
+readonly TASK_JQ='
+def due: (.due_date // "") as $d | if $d == "" or ($d | startswith("0001-")) then null else $d end;
+def project_title: .project_id as $pid | first($projects[] | select(.id == $pid) | .title) // "";
+def repo_name:
+  [(.labels // [])[].title | select(startswith($repo_prefix)) | ltrimstr($repo_prefix)] + [project_title]
+  | map(select($repos[.] != null)) | first // null;
+def card:
+  repo_name as $repo
+  | {
+      id,
+      title: ((.title // "")[0:$max_title]),
+      project: project_title,
+      repo: $repo,
+      repo_path: (if $repo then $repos[$repo] else null end),
+      due: due,
+      priority: (.priority // 0),
+      labels: [(.labels // [])[].title],
+      preview: ((.description // "")[0:$max_preview]),
+      url: "\($url)/tasks/\(.id)"
+    };
+map(card) | sort_by([.due == null, .due, -.priority, .id])
+'
+
+vikunja_token=
+
+usage() {
+  cat >&2 <<'EOF'
+usage: vikunja-tasks list
+       vikunja-tasks dispatch <task-id> [instructions]
+       vikunja-tasks done <task-id>
+EOF
+  exit 2
+}
+
+die() {
+  printf 'vikunja-tasks: %s\n' "$*" >&2
+  exit 1
+}
+
+is_config_key() {
+  local key
+  for key in "${CONFIG_KEYS[@]}"; do
+    [[ $1 == "$key" ]] && return 0
+  done
+  return 1
+}
+
+# KEY=value lines, read rather than sourced so the file can never run code.
+# A variable already set in the environment wins over the file.
+load_config() {
+  local key value
+  if [[ -r $CONFIG_FILE ]]; then
+    while IFS='=' read -r key value || [[ -n $key ]]; do
+      [[ $key =~ ^[A-Z_]+$ ]] || continue
+      is_config_key "$key" || die "unknown key $key in $CONFIG_FILE"
+      [[ -n ${!key-} ]] || printf -v "$key" '%s' "$value"
+    done <"$CONFIG_FILE"
+  fi
+  [[ -n ${VIKUNJA_URL-} ]] || die "set VIKUNJA_URL in $CONFIG_FILE"
+  VIKUNJA_URL=${VIKUNJA_URL%/}
+  VIKUNJA_TOKEN_COMMAND=${VIKUNJA_TOKEN_COMMAND:-mcp-secret VIKUNJA_TOKEN}
+  VIKUNJA_REPO_ROOTS=${VIKUNJA_REPO_ROOTS:-$HOME/project:$HOME/Projects:$HOME/Work}
+  VIKUNJA_FILTER=${VIKUNJA_FILTER:-done = false}
+  VIKUNJA_SCRATCH_DIR=${VIKUNJA_SCRATCH_DIR:-$HOME}
+}
+
+expand_home() {
+  printf '%s' "${1/#\~/$HOME}"
+}
+
+read_token() {
+  vikunja_token=$(bash -c "$VIKUNJA_TOKEN_COMMAND") || die "token command failed: $VIKUNJA_TOKEN_COMMAND"
+  [[ -n $vikunja_token ]] || die "token command printed nothing: $VIKUNJA_TOKEN_COMMAND"
+}
+
+# The header goes through a file descriptor so the token never shows in ps.
+api() {
+  local method=$1 path=$2 response
+  shift 2
+  if response=$(curl --silent --show-error --fail-with-body --max-time "$HTTP_TIMEOUT_SECONDS" \
+    --request "$method" --header @<(printf 'Authorization: Bearer %s\n' "$vikunja_token") \
+    "$@" "$VIKUNJA_URL$path"); then
+    printf '%s\n' "$response"
+    return
+  fi
+  die "$method $path failed: ${response:0:MAX_ERROR_BODY_CHARS}"
+}
+
+api_list() {
+  local path=$1 page=1 total_pages response
+  local -a pages=()
+  shift
+  while :; do
+    response=$(api GET "$path" --get --data-urlencode "page=$page" "$@")
+    pages+=("$response")
+    total_pages=$(jq -r '.total_pages // 1' <<<"$response")
+    ((page >= total_pages)) && break
+    page=$((page + 1))
+  done
+  printf '%s\n' "${pages[@]}" | jq --slurp '[.[].items[]]'
+}
+
+# {"<dir name>": "<path>"} for every git checkout directly under a repo root.
+# The first root holding a name wins.
+index_repos() {
+  local root dir
+  local -a roots
+  IFS=: read -r -a roots <<<"$VIKUNJA_REPO_ROOTS"
+  for root in "${roots[@]}"; do
+    root=$(expand_home "$root")
+    for dir in "$root"/*/; do
+      if [[ -e $dir.git ]]; then
+        printf '%s\t%s\n' "$(basename "$dir")" "${dir%/}"
+      fi
+    done
+  done | jq --raw-input --slurp 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | reverse | from_entries'
+}
+
+shape_tasks() {
+  local repos=$1 projects=$2
+  jq --argjson repos "$repos" --argjson projects "$projects" --arg url "$VIKUNJA_URL" \
+    --arg repo_prefix "$REPO_LABEL_PREFIX" --argjson max_title "$MAX_TITLE_CHARS" \
+    --argjson max_preview "$MAX_PREVIEW_CHARS" "$TASK_JQ"
+}
+
+list_tasks() {
+  local repos projects
+  repos=$(index_repos)
+  projects=$(api_list /api/v2/projects)
+  api_list /api/v2/tasks --data-urlencode "filter=$VIKUNJA_FILTER" --data-urlencode format=markdown |
+    shape_tasks "$repos" "$projects"
+}
+
+fetch_card() {
+  local id=$1 repos projects
+  repos=$(index_repos)
+  projects=$(api_list /api/v2/projects)
+  api GET "/api/v2/tasks/$id" --get --data-urlencode format=markdown |
+    jq --slurp . | shape_tasks "$repos" "$projects" | jq '.[0]'
+}
+
+# Prints nothing for a repo without origin.
+default_branch() {
+  local repo=$1 ref
+  git -C "$repo" remote get-url origin >/dev/null 2>&1 || return 0
+  if ref=$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null); then
+    printf '%s\n' "${ref#origin/}"
+    return
+  fi
+  git -C "$repo" ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\(.*\)\tHEAD$|\1|p'
+}
+
+# The freshly fetched default branch of origin, or the checked-out branch of a
+# repo that has no origin.
+base_ref() {
+  local repo=$1 branch
+  branch=$(default_branch "$repo")
+  if [[ -z $branch ]]; then
+    git -C "$repo" rev-parse --abbrev-ref HEAD
+    return
+  fi
+  git -C "$repo" fetch --quiet origin "$branch"
+  printf 'origin/%s\n' "$branch"
+}
+
+# Prints the worktree path. A second dispatch of the same task reuses its
+# worktree, fast-forwarded when that is safe.
+create_worktree() {
+  local repo=$1 id=$2 base selection
+  base=$(base_ref "$repo")
+  selection=$(mktemp)
+  (cd "$repo" && lazyworktree create --from-branch "$base" --update-on-existing --silent \
+    --output-selection "$selection" "$WORKTREE_PREFIX$id") >&2
+  [[ -s $selection ]] || die "lazyworktree printed no worktree path for $repo"
+  cat "$selection"
+  rm -f "$selection"
+}
+
+# The workspace labeled $1, created at $2 when herdr has none. A herdr that
+# cannot list its workspaces fails the dispatch rather than gaining a duplicate.
+ensure_workspace() {
+  local label=$1 cwd=$2 workspaces workspace
+  workspaces=$(herdr workspace list)
+  workspace=$(jq -r --arg label "$label" \
+    'first(.result.workspaces[] | select(.label == $label) | .workspace_id) // empty' <<<"$workspaces")
+  if [[ -z $workspace ]]; then
+    workspace=$(herdr workspace create --cwd "$cwd" --label "$label" --no-focus | jq -r .result.workspace.workspace_id)
+  fi
+  printf '%s\n' "$workspace"
+}
+
+tab_label() {
+  local label="#$1 $2"
+  ((${#label} <= MAX_TAB_LABEL_CHARS)) || label="${label:0:MAX_TAB_LABEL_CHARS-1}…"
+  printf '%s' "$label"
+}
+
+# One line, because the prompt is pasted into omp and a newline would submit it
+# early.
+prompt_text() {
+  local instructions text
+  instructions=$(printf '%s' "$2" | tr -s '[:space:]' ' ')
+  instructions=${instructions:0:MAX_INSTRUCTIONS_CHARS}
+  text="/vikunja-task $1 ${instructions# }"
+  printf '%s' "${text% }"
+}
+
+notify() {
+  notify-send --app-name=Vikunja "$1" "${2-}"
+}
+
+dispatch_task() {
+  local id=$1 instructions=$2 agent=$AGENT_PREFIX$1
+  local card title repo workspace_label workspace_cwd cwd workspace pane
+  if herdr agent get "$agent" >/dev/null 2>&1; then
+    notify "Task #$id is already running" "herdr agent $agent"
+    return
+  fi
+
+  card=$(fetch_card "$id")
+  title=$(jq -r .title <<<"$card")
+  repo=$(jq -r '.repo // empty' <<<"$card")
+  if [[ -n $repo ]]; then
+    workspace_label=$repo
+    workspace_cwd=$(jq -r .repo_path <<<"$card")
+    cwd=$(create_worktree "$workspace_cwd" "$id")
+  else
+    workspace_label=$(jq -r --arg fallback "$SCRATCH_WORKSPACE_LABEL" 'if .project == "" then $fallback else .project end' <<<"$card")
+    workspace_cwd=$(expand_home "$VIKUNJA_SCRATCH_DIR")
+    cwd=$workspace_cwd
+  fi
+
+  workspace=$(ensure_workspace "$workspace_label" "$workspace_cwd")
+  pane=$(herdr tab create --workspace "$workspace" --cwd "$cwd" --label "$(tab_label "$id" "$title")" --no-focus |
+    jq -r .result.root_pane.pane_id)
+  herdr agent start "$agent" --kind omp --pane "$pane" >/dev/null
+  herdr agent prompt "$agent" "$(prompt_text "$id" "$instructions")" >/dev/null
+  notify "Task #$id dispatched to $workspace_label" "$title"
+}
+
+complete_task() {
+  api PATCH "/api/v2/tasks/$1" --header 'Content-Type: application/merge-patch+json' \
+    --data '{"done":true}' >/dev/null
+}
+
+require_task_id() {
+  [[ $1 =~ ^[1-9][0-9]*$ ]] || die "task id must be a positive integer, got: $1"
+}
+
+# The panel starts a dispatch detached, so nobody reads its stderr: it goes to
+# a log and a failure raises a notification pointing there.
+report_dispatch_failures() {
+  [[ -t 2 ]] && return
+  mkdir -p "${LOG_FILE%/*}"
+  exec 2>>"$LOG_FILE"
+  printf '%s dispatch #%s\n' "$(date -Is)" "$1" >&2
+  # shellcheck disable=SC2064 # the task id is expanded now on purpose, and is digits only
+  trap "status=\$?; ((status == 0)) || notify-send --urgency=critical --app-name=Vikunja 'Dispatch of task #$1 failed' 'See $LOG_FILE'" EXIT
+}
+
+main() {
+  (($# >= 1)) || usage
+  local command=$1
+  shift
+  case $command in
+    list)
+      (($# == 0)) || usage
+      load_config
+      read_token
+      list_tasks
+      ;;
+    dispatch)
+      (($# == 1 || $# == 2)) || usage
+      require_task_id "$1"
+      report_dispatch_failures "$1"
+      load_config
+      read_token
+      dispatch_task "$1" "${2-}"
+      ;;
+    done)
+      (($# == 1)) || usage
+      require_task_id "$1"
+      load_config
+      read_token
+      complete_task "$1"
+      ;;
+    *) usage ;;
+  esac
+}
+
+main "$@"

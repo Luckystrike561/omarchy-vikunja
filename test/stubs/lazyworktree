@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Creates the worktree directory under $STUB_WORKTREES and reports it through
+# --output-selection, the way lazyworktree create does.
+set -euo pipefail
+
+printf 'lazyworktree cwd=%s %s\n' "$PWD" "$*" >>"$STUB_LOG"
+
+selection=
+while (($# > 1)); do
+  [[ $1 == --output-selection ]] && selection=$2
+  shift
+done
+mkdir -p "$STUB_WORKTREES/$1"
+printf '%s\n' "$STUB_WORKTREES/$1" >"$selection"

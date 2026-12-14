@@ -1,0 +1,12 @@
+{
+  "title": "Vikunja",
+  "tooltip": "Vikunja tasks",
+  "status.loading": "Loading tasks…",
+  "status.count": { "one": "%1 open task", "other": "%1 open tasks" },
+  "empty.none": "No open tasks",
+  "empty.filtered": "No task matches the filter",
+  "input.instructions": "#%1 instructions",
+  "hints.browse": "⏎ run with omp · i run with instructions · d done · o open · / filter · r refresh",
+  "hints.filter": "⏎ keep filter · esc clear · ↑↓ select",
+  "hints.instructions": "⏎ run with these instructions · esc cancel"
+}

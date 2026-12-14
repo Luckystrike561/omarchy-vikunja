@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+#MISE description="Link the CLI, the omp command and the plugin into $HOME, then put the plugin on the bar"
+set -euo pipefail
+
+root=${MISE_PROJECT_ROOT:?run through mise run install}
+config_dir=${XDG_CONFIG_HOME:-$HOME/.config}
+omp_dir=${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}
+
+# Replaces an earlier link but never a real file, which would be someone's own copy.
+link() {
+  local source=$1 target=$2
+  if [[ -e $target && ! -L $target ]]; then
+    echo "install: $target exists and is not a link, move it away first" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$target")"
+  ln -sfn "$source" "$target"
+  echo "linked $target"
+}
+
+link "$root/bin/vikunja-tasks" "$HOME/.local/bin/vikunja-tasks"
+link "$root/omp/vikunja-task.md" "$omp_dir/commands/vikunja-task.md"
+link "$root/plugin" "$config_dir/omarchy/plugins/$PLUGIN_ID"
+
+config=$config_dir/vikunja-tasks/config
+if [[ ! -e $config ]]; then
+  mkdir -p "$(dirname "$config")"
+  cp "$root/config.example" "$config"
+  echo "wrote $config"
+fi
+
+# `omarchy plugin enable` refuses an id the shell has not scanned yet.
+omarchy-shell shell rescanPlugins
+omarchy plugin enable "$PLUGIN_ID"
+omarchy bar put "$PLUGIN_ID"
+
+echo "Summon it from the keyboard with: omarchy-shell $PLUGIN_ID toggle"

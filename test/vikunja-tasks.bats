@@ -1,0 +1,130 @@
+#!/usr/bin/env bats
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  export FIXTURES=$BATS_TEST_DIRNAME/fixtures
+  export PATH=$BATS_TEST_DIRNAME/stubs:$PATH
+  export STUB_LOG=$BATS_TEST_TMPDIR/calls.log
+  export STUB_WORKSPACES=$FIXTURES/workspaces.json
+  export STUB_WORKTREES=$BATS_TEST_TMPDIR/worktrees
+  export XDG_STATE_HOME=$BATS_TEST_TMPDIR/state
+  export VIKUNJA_TASKS_CONFIG=$BATS_TEST_TMPDIR/config
+  export VIKUNJA_URL=https://vikunja.test
+  export VIKUNJA_TOKEN_COMMAND="printf secret-token"
+  export VIKUNJA_REPO_ROOTS=$BATS_TEST_TMPDIR/project:$BATS_TEST_TMPDIR/Work
+  export VIKUNJA_SCRATCH_DIR=$BATS_TEST_TMPDIR/scratch
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@test GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@test
+  : >"$STUB_LOG"
+
+  git init --quiet --bare --initial-branch=main "$BATS_TEST_TMPDIR/origin/curie.git"
+  git clone --quiet "$BATS_TEST_TMPDIR/origin/curie.git" "$BATS_TEST_TMPDIR/project/curie" 2>/dev/null
+  git -C "$BATS_TEST_TMPDIR/project/curie" commit --quiet --allow-empty -m init
+  git -C "$BATS_TEST_TMPDIR/project/curie" push --quiet origin main
+  git -C "$BATS_TEST_TMPDIR/project/curie" remote set-head origin main
+  git init --quiet --initial-branch=trunk "$BATS_TEST_TMPDIR/Work/keyboard"
+  git -C "$BATS_TEST_TMPDIR/Work/keyboard" commit --quiet --allow-empty -m init
+  git init --quiet "$BATS_TEST_TMPDIR/Work/curie"
+}
+
+vikunja_tasks() {
+  "$BATS_TEST_DIRNAME/../bin/vikunja-tasks" "$@"
+}
+
+@test "list targets a repo by label, then by project name, and sorts dated tasks first" {
+  run vikunja_tasks list
+  [ "$status" -eq 0 ]
+  [ "$(jq -c 'map(.id)' <<<"$output")" = '[7,3,5,9]' ]
+  [ "$(jq -c 'map(.repo)' <<<"$output")" = '["keyboard","curie",null,null]' ]
+  [ "$(jq -r '.[1].repo_path' <<<"$output")" = "$BATS_TEST_TMPDIR/project/curie" ]
+  [ "$(jq -r '.[1].project' <<<"$output")" = "Work" ]
+  [ "$(jq -r '.[1].url' <<<"$output")" = "https://vikunja.test/tasks/3" ]
+}
+
+@test "list drops Vikunja's zero due date and bounds titles" {
+  run vikunja_tasks list
+  [ "$status" -eq 0 ]
+  [ "$(jq -c 'map(.due)' <<<"$output")" = '["2027-01-05T09:00:00+01:00","2027-01-10T18:00:00+01:00",null,null]' ]
+  [ "$(jq -r '.[3].title | length' <<<"$output")" -eq 200 ]
+}
+
+@test "list reads every page and keeps the token off the curl command line" {
+  run vikunja_tasks list
+  [ "$status" -eq 0 ]
+  grep -q 'GET /api/v2/tasks page=2 filter=done = false' "$STUB_LOG"
+  [ "$(grep -c 'auth=Authorization: Bearer secret-token' "$STUB_LOG")" -eq 3 ]
+}
+
+@test "the environment overrides the config file, which refuses unknown keys" {
+  printf 'VIKUNJA_FILTER=priority > 3\n' >"$VIKUNJA_TASKS_CONFIG"
+  VIKUNJA_FILTER='done = true' run vikunja_tasks list
+  [ "$status" -eq 0 ]
+  grep -q 'filter=done = true' "$STUB_LOG"
+
+  printf 'VIKUNJA_TOKEN=leak\n' >"$VIKUNJA_TASKS_CONFIG"
+  run vikunja_tasks list
+  [ "$status" -eq 1 ]
+  [[ $output == *"unknown key VIKUNJA_TOKEN"* ]]
+}
+
+@test "dispatch of a repo task opens a worktree tab in the repo's workspace and prompts omp" {
+  run vikunja_tasks dispatch 3 $'add a test\n  for the  redirect'
+  [ "$status" -eq 0 ]
+  grep -q "lazyworktree cwd=$BATS_TEST_TMPDIR/project/curie create --from-branch origin/main --update-on-existing --silent --output-selection .* vikunja-3$" "$STUB_LOG"
+  grep -qx "herdr tab create --workspace w-curie --cwd $STUB_WORKTREES/vikunja-3 --label #3 Fix login --no-focus" "$STUB_LOG"
+  grep -qx 'herdr agent start vikunja-3 --kind omp --pane p-task' "$STUB_LOG"
+  grep -qx 'herdr agent prompt vikunja-3 /vikunja-task 3 add a test for the redirect' "$STUB_LOG"
+  run ! grep -q 'workspace create' "$STUB_LOG"
+}
+
+@test "dispatch from a repo without origin branches off its checked-out branch" {
+  run vikunja_tasks dispatch 7
+  [ "$status" -eq 0 ]
+  grep -q "lazyworktree cwd=$BATS_TEST_TMPDIR/Work/keyboard create --from-branch trunk " "$STUB_LOG"
+  grep -qx "herdr workspace create --cwd $BATS_TEST_TMPDIR/Work/keyboard --label keyboard --no-focus" "$STUB_LOG"
+  grep -qx 'herdr agent prompt vikunja-7 /vikunja-task 7' "$STUB_LOG"
+}
+
+@test "dispatch of a task without a repo runs in the scratch dir, in a workspace named after its project" {
+  run vikunja_tasks dispatch 5
+  [ "$status" -eq 0 ]
+  run ! grep -q lazyworktree "$STUB_LOG"
+  grep -qx "herdr workspace create --cwd $VIKUNJA_SCRATCH_DIR --label Personal --no-focus" "$STUB_LOG"
+  grep -qx "herdr tab create --workspace w-new --cwd $VIKUNJA_SCRATCH_DIR --label #5 Plan holiday --no-focus" "$STUB_LOG"
+}
+
+@test "dispatch truncates a long title in the tab label" {
+  run vikunja_tasks dispatch 9
+  [ "$status" -eq 0 ]
+  label=$(sed -n 's/^herdr tab create .* --label \(.*\) --no-focus$/\1/p' "$STUB_LOG")
+  [ "${#label}" -eq 40 ]
+  [[ $label == "#9 xxx"*"…" ]]
+}
+
+@test "dispatch leaves a task alone when its agent is already running" {
+  STUB_RUNNING_AGENT=vikunja-3 run vikunja_tasks dispatch 3
+  [ "$status" -eq 0 ]
+  run ! grep -q 'tab create' "$STUB_LOG"
+  grep -q 'notify-send --app-name=Vikunja Task #3 is already running' "$STUB_LOG"
+}
+
+@test "a failed dispatch is logged and raises a notification" {
+  STUB_WORKSPACES=$BATS_TEST_TMPDIR/missing.json run vikunja_tasks dispatch 3
+  [ "$status" -ne 0 ]
+  grep -q 'notify-send --urgency=critical --app-name=Vikunja Dispatch of task #3 failed' "$STUB_LOG"
+  grep -q 'dispatch #3' "$XDG_STATE_HOME/vikunja-tasks/dispatch.log"
+}
+
+@test "dispatch and done refuse anything but a task id" {
+  run vikunja_tasks dispatch '3; rm -rf ~'
+  [ "$status" -eq 1 ]
+  run vikunja_tasks 'done' 0
+  [ "$status" -eq 1 ]
+  [ ! -s "$STUB_LOG" ]
+}
+
+@test "done marks the task done with a merge patch" {
+  run vikunja_tasks 'done' 3
+  [ "$status" -eq 0 ]
+  grep -q 'curl PATCH /api/v2/tasks/3  body={"done":true}' "$STUB_LOG"
+}

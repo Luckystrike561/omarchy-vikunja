@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Answers like a herdr server holding the workspaces in $STUB_WORKSPACES.
+set -euo pipefail
+
+printf 'herdr %s\n' "$*" >>"$STUB_LOG"
+
+case $1:$2 in
+  agent:get) [[ ${3-} == "${STUB_RUNNING_AGENT-}" ]] ;;
+  workspace:list) cat "$STUB_WORKSPACES" ;;
+  workspace:create) echo '{"result":{"workspace":{"workspace_id":"w-new"},"root_pane":{"pane_id":"p-root"}}}' ;;
+  tab:create) echo '{"result":{"tab":{"tab_id":"t-task"},"root_pane":{"pane_id":"p-task"}}}' ;;
+  agent:start | agent:prompt) echo '{"result":{}}' ;;
+  *)
+    echo "herdr stub: unexpected $*" >&2
+    exit 1
+    ;;
+esac

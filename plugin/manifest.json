@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "luckystrike561.vikunja",
+  "name": "Vikunja",
+  "version": "1.0.0",
+  "author": "Luckystrike561",
+  "description": "Keyboard-driven Vikunja task list that hands a task to omp in the right herdr workspace",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Vikunja",
+    "description": "Open Vikunja tasks: run one with omp in herdr, mark it done, or open it in the browser",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 600
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "description": "How often the bar count asks Vikunja for open tasks in the background. 0 only refreshes when the panel opens.",
+        "min": 0,
+        "max": 86400,
+        "step": 60,
+        "defaultValue": 600
+      }
+    ]
+  }
+}

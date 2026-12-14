@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Serves the Vikunja fixtures. Logs the method, path, query and body of each
+# call, and the Authorization header it was handed through a file.
+set -euo pipefail
+
+method=GET path='' header_file='' body='' query=()
+while (($#)); do
+  case $1 in
+    --request) method=$2 && shift ;;
+    --header) [[ $2 == @* ]] && header_file=${2#@} && shift ;;
+    --data) body=$2 && shift ;;
+    --data-urlencode) query+=("$2") && shift ;;
+    --max-time) shift ;;
+    https://*) path=${1#"$VIKUNJA_URL"} ;;
+  esac
+  shift
+done
+
+authorization=
+[[ -n $header_file ]] && authorization=$(cat "$header_file")
+printf 'curl %s %s %s body=%s auth=%s\n' "$method" "$path" "${query[*]}" "$body" "$authorization" >>"$STUB_LOG"
+
+page=1
+for pair in "${query[@]}"; do
+  [[ $pair == page=* ]] && page=${pair#page=}
+done
+
+case $method:$path in
+  GET:/api/v2/projects) cat "$FIXTURES/projects.json" ;;
+  GET:/api/v2/tasks) cat "$FIXTURES/tasks-page-$page.json" ;;
+  GET:/api/v2/tasks/*) jq -s --argjson id "${path##*/}" 'first(.[].items[] | select(.id == $id))' "$FIXTURES"/tasks-page-*.json ;;
+  PATCH:/api/v2/tasks/*) echo '{}' ;;
+  *)
+    echo "curl stub: no fixture for $method $path" >&2
+    exit 22
+    ;;
+esac
