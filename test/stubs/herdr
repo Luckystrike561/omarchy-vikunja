@@ -7,6 +7,7 @@ printf 'herdr %s\n' "$*" >>"$STUB_LOG"
 case $1:$2 in
   agent:get) [[ ${3-} == "${STUB_RUNNING_AGENT-}" ]] ;;
   workspace:list) cat "$STUB_WORKSPACES" ;;
+  pane:list) jq -cn --arg ws "$4" '{result: {panes: [{pane_id: "\($ws):p1", focused: false, cwd: "/stub/\($ws)/first"}, {pane_id: "\($ws):p2", focused: true, cwd: "/stub/\($ws)", foreground_cwd: "/stub/\($ws)/fg"}]}}' ;;
   workspace:create) echo '{"result":{"workspace":{"workspace_id":"w-new"},"root_pane":{"pane_id":"p-root"}}}' ;;
   tab:create) echo '{"result":{"tab":{"tab_id":"t-task"},"root_pane":{"pane_id":"p-task"}}}' ;;
   agent:start | agent:prompt) echo '{"result":{}}' ;;

@@ -112,6 +112,35 @@ vikunja_tasks() {
   [[ $label == "#9 xxx"*"…" ]]
 }
 
+@test "workspaces lists each herdr workspace with its focused pane's cwd" {
+  run vikunja_tasks workspaces
+  [ "$status" -eq 0 ]
+  [ "$(jq -c . <<<"$output")" = '[{"id":"w-specs","label":"specs","cwd":"/stub/w-specs/fg"},{"id":"w-curie","label":"curie","cwd":"/stub/w-curie/fg"}]' ]
+}
+
+@test "dispatch to a chosen workspace keeps the repo worktree as cwd" {
+  run vikunja_tasks dispatch 3 '' w-specs
+  [ "$status" -eq 0 ]
+  grep -qx "herdr tab create --workspace w-specs --cwd $STUB_WORKTREES/vikunja-3 --label #3 Fix login --no-focus" "$STUB_LOG"
+  run ! grep -q 'workspace create' "$STUB_LOG"
+}
+
+@test "dispatch of a task without a repo to a chosen workspace starts in its cwd" {
+  run vikunja_tasks dispatch 5 'go' w-curie
+  [ "$status" -eq 0 ]
+  grep -qx "herdr tab create --workspace w-curie --cwd /stub/w-curie/fg --label #5 Plan holiday --no-focus" "$STUB_LOG"
+  grep -qx 'herdr agent prompt vikunja-5 /vikunja-task 5 go' "$STUB_LOG"
+}
+
+@test "dispatch refuses a workspace herdr does not have, or a malformed id" {
+  run vikunja_tasks dispatch 3 '' w-gone
+  [ "$status" -ne 0 ]
+  run ! grep -q 'tab create' "$STUB_LOG"
+  run ! grep -q lazyworktree "$STUB_LOG"
+  run vikunja_tasks dispatch 5 '' 'w; rm -rf ~'
+  [ "$status" -eq 1 ]
+}
+
 @test "dispatch leaves a task alone when its agent is already running" {
   STUB_RUNNING_AGENT=vikunja-3 run vikunja_tasks dispatch 3
   [ "$status" -eq 0 ]

@@ -38,8 +38,8 @@ In the list:
 | `j` `k` `↑` `↓` | Move |
 | `Enter`, double click | Show the task: description, labels, due date, comments |
 | `n` | Add a task: type it in your words, omp fills in the rest |
-| `a` | Run the task with omp |
-| `i` | Run it with extra instructions for omp |
+| `a` | Run the task with omp, in a herdr workspace you pick |
+| `i` | The same, with extra instructions for omp first |
 | `d` | Mark it done |
 | `o` | Open it in the browser |
 | `Tab` `Shift+Tab`, `1`-`9`, click | Switch project tab (`1` is every project) |
@@ -61,6 +61,13 @@ A repo task gets the herdr workspace labeled with the repo name, created when
 missing, and a tab whose cwd is the `lazyworktree` checkout `vikunja-<id>`
 branched off `origin`'s default branch. Running the same task again while its
 agent is alive does nothing. Once the agent is gone it reuses the worktree.
+
+`a` first lists your herdr workspaces with their cwd and preselects the one
+named after the repo or project. When none has that name, a "new workspace"
+entry comes first and creates it. Picking another workspace opens the tab
+there: a repo task still runs in its worktree, a task without a repo starts in
+that workspace's cwd. From a terminal: `vikunja-tasks workspaces`, then
+`vikunja-tasks dispatch <task-id> "<instructions>" <workspace-id>`.
 
 `/vikunja-task` reads the task through the vikunja MCP server, does the work,
 opens a draft pull request for a repo task, and comments on the task. It never

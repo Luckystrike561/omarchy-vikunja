@@ -49,6 +49,15 @@ Item {
   property string activeProject: ""
   property bool adding: false
   property int selectAfterRefresh: 0
+  // The herdr workspace picker a or i opens before a task runs.
+  property bool picking: false
+  property var pickOptions: []
+  property int pickIndex: 0
+  property int pickTaskId: 0
+  property string pickInstructions: ""
+  property string pickError: ""
+  property string workspacesOutput: ""
+  property string workspacesErrors: ""
   // "browse" reads single keys as commands. "filter" and "instructions" type
   // into the line above the list.
   property string inputMode: "browse"
@@ -235,7 +244,7 @@ Item {
     else if (event.key === Qt.Key_Tab) root.cycleTab(1)
     else if (event.key === Qt.Key_Backtab) root.cycleTab(-1)
     else if (key >= "1" && key <= "9") root.selectTab(Number(key) - 1)
-    else if (key === "a") root.dispatchSelected("")
+    else if (key === "a") root.openPicker("")
     else if (key === "n") root.beginInput("add")
     else if (key === "/") root.beginInput("filter")
     else if (key === "i") root.beginInput("instructions")
@@ -253,11 +262,26 @@ Item {
     else if (event.key === Qt.Key_Up || key === "k") root.scrollDetail(-line)
     else if (event.key === Qt.Key_PageDown || event.key === Qt.Key_Space) root.scrollDetail(detailFlick.height - line)
     else if (event.key === Qt.Key_PageUp) root.scrollDetail(line - detailFlick.height)
-    else if (key === "a") root.dispatchSelected("")
+    else if (key === "a") root.openPicker("")
     else if (key === "i") root.beginInput("instructions")
     else if (key === "d") root.completeSelected()
     else if (key === "o") root.openSelected()
     else return false
+    return true
+  }
+
+  function pickKey(event, key) {
+    if (event.key === Qt.Key_Escape) root.picking = false
+    else if (event.key === Qt.Key_Down || key === "j") root.movePick(1)
+    else if (event.key === Qt.Key_Up || key === "k") root.movePick(-1)
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.runPicked()
+    else if (key >= "1" && key <= "9") {
+      var index = Number(key) - 1
+      if (index < root.pickOptions.length) {
+        root.pickIndex = index
+        root.runPicked()
+      }
+    } else return false
     return true
   }
 
@@ -415,10 +439,64 @@ Item {
     root.selectedIndex = Math.max(0, Math.min(visibleTasks.length - 1, selectedIndex + delta))
   }
 
-  function dispatchSelected(instructions) {
+  // The workspace the CLI would pick on its own: the one labeled after the
+  // task's repo, else its project.
+  function autoWorkspaceLabel(task) {
+    return task.repo !== "" ? task.repo : (task.project !== "" ? task.project : "vikunja")
+  }
+
+  function openPicker(instructions) {
     var task = currentTask
     if (!task) return
-    Quickshell.execDetached([cli, "dispatch", String(task.id), boundedText(instructions, maxInstructionsChars)])
+    root.pickTaskId = task.id
+    root.pickInstructions = boundedText(instructions, maxInstructionsChars)
+    root.pickOptions = []
+    root.pickIndex = 0
+    root.pickError = ""
+    root.picking = true
+    if (workspacesProcess.running) return
+    root.workspacesOutput = ""
+    root.workspacesErrors = ""
+    workspacesProcess.running = true
+  }
+
+  function applyWorkspaces(exitCode) {
+    if (exitCode !== 0) {
+      root.pickError = lastLine(root.workspacesErrors) || ("vikunja-tasks workspaces exited with " + exitCode)
+      return
+    }
+    var parsed
+    try {
+      parsed = JSON.parse(root.workspacesOutput)
+    } catch (error) {
+      parsed = null
+    }
+    if (!Array.isArray(parsed)) {
+      root.pickError = "vikunja-tasks workspaces printed no list"
+      return
+    }
+    var existing = parsed.filter(function(entry) { return entry && /^[A-Za-z0-9:_-]+$/.test(String(entry.id)) })
+      .slice(0, maxTasks)
+      .map(function(entry) {
+        return { id: String(entry.id), label: boundedText(entry.label, maxNameChars), cwd: boundedText(entry.cwd, maxUrlChars), fresh: false }
+      })
+    var task = root.tasks.find(function(candidate) { return candidate.id === root.pickTaskId }) || currentTask
+    var wanted = task ? autoWorkspaceLabel(task) : ""
+    var match = existing.findIndex(function(entry) { return entry.label === wanted })
+    root.pickOptions = match >= 0 || wanted === "" ? existing : [{ id: "", label: wanted, cwd: "", fresh: true }].concat(existing)
+    root.pickIndex = Math.max(0, match)
+  }
+
+  function movePick(delta) {
+    root.pickIndex = Math.max(0, Math.min(root.pickOptions.length - 1, root.pickIndex + delta))
+  }
+
+  // An empty id lets the CLI create the workspace named after the repo or project.
+  function runPicked() {
+    var option = root.pickOptions[root.pickIndex]
+    if (!option) return
+    Quickshell.execDetached([cli, "dispatch", String(root.pickTaskId), root.pickInstructions, option.id])
+    root.picking = false
     dismiss()
   }
 
@@ -456,7 +534,10 @@ Item {
   }
 
   function submitInput(text) {
-    if (root.inputMode === "instructions") dispatchSelected(text)
+    if (root.inputMode === "instructions") {
+      leaveInput()
+      openPicker(text)
+    }
     else if (root.inputMode === "add") addTask(text)
     else leaveInput()
   }
@@ -500,11 +581,33 @@ Item {
     ? strings.t("status.loading")
     : (filterText !== "" ? strings.t("empty.filtered") : strings.t("empty.none"))
 
-  readonly property string hintText: inputMode === "instructions"
+  readonly property string hintText: picking
+    ? strings.t("hints.pick")
+    : inputMode === "instructions"
     ? strings.t("hints.instructions")
     : inputMode === "add" ? strings.t("hints.add")
     : (inputMode === "filter" ? strings.t("hints.filter")
       : (view === "detail" ? strings.t("hints.detail") : strings.t("hints.browse")))
+
+  Process {
+    id: workspacesProcess
+    command: [root.cli, "workspaces"]
+    stdout: StdioCollector {
+      id: workspacesStdout
+      waitForEnd: true
+      onStreamFinished: root.workspacesOutput = text
+    }
+    stderr: StdioCollector {
+      id: workspacesStderr
+      waitForEnd: true
+      onStreamFinished: root.workspacesErrors = text
+    }
+    onExited: function(exitCode) {
+      root.workspacesOutput = String(workspacesStdout.text || root.workspacesOutput)
+      root.workspacesErrors = String(workspacesStderr.text || root.workspacesErrors)
+      root.applyWorkspaces(exitCode)
+    }
+  }
 
   Process {
     id: listProcess
@@ -606,7 +709,9 @@ Item {
 
         Keys.onPressed: function(event) {
           if (root.editing) return
-          event.accepted = root.view === "detail" ? root.detailKey(event, event.text) : root.listKey(event, event.text)
+          event.accepted = root.picking ? root.pickKey(event, event.text)
+            : root.view === "detail" ? root.detailKey(event, event.text)
+            : root.listKey(event, event.text)
         }
       }
 
@@ -643,7 +748,7 @@ Item {
 
         Flow {
           id: tabRow
-          visible: root.view === "list" && root.projectTabs.length > 2
+          visible: root.view === "list" && !root.picking && root.projectTabs.length > 2
           width: parent.width
           spacing: Style.spacing.sm
 
@@ -733,7 +838,7 @@ Item {
           width: parent.width
           height: Math.min(count * root.rowHeight,
                            Math.max(1, Math.floor(card.listBudget / root.rowHeight)) * root.rowHeight)
-          visible: count > 0 && root.view === "list"
+          visible: count > 0 && root.view === "list" && !root.picking
           clip: true
           interactive: count * root.rowHeight > height
           boundsBehavior: Flickable.StopAtBounds
@@ -815,9 +920,97 @@ Item {
           }
         }
 
+        Item {
+          id: pickPanel
+          visible: root.picking
+          width: parent.width
+          height: Math.max(root.rowHeight, card.listBudget)
+
+          PlainText {
+            id: pickTitle
+            width: parent.width
+            font.pixelSize: Style.font.title
+            font.bold: true
+            text: strings.t("pick.title").arg(root.pickTaskId)
+          }
+
+          PlainText {
+            anchors.top: pickTitle.bottom
+            anchors.topMargin: Style.spacing.lg
+            visible: root.pickOptions.length === 0 && root.pickError === ""
+            color: Commons.Color.muted
+            text: strings.t("pick.loading")
+          }
+
+          ListView {
+            id: pickList
+            anchors.top: pickTitle.bottom
+            anchors.topMargin: Style.spacing.lg
+            anchors.bottom: parent.bottom
+            width: parent.width
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: root.pickOptions
+            currentIndex: root.pickIndex
+            highlightFollowsCurrentItem: false
+            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+
+            delegate: Rectangle {
+              id: option
+              required property var modelData
+              required property int index
+              readonly property bool selected: option.index === root.pickIndex
+              width: pickList.width
+              height: root.rowHeight
+              radius: Style.cornerRadius
+              color: option.selected ? Commons.Color.menu.selectedBackground : "transparent"
+
+              PlainText {
+                id: optionNumber
+                anchors.left: parent.left
+                anchors.leftMargin: Style.spacing.controlPaddingX
+                anchors.verticalCenter: parent.verticalCenter
+                width: Style.space(28)
+                color: option.selected ? Commons.Color.menu.selectedText : Commons.Color.muted
+                text: option.index < 9 ? String(option.index + 1) : ""
+              }
+
+              PlainText {
+                id: optionCwd
+                anchors.right: parent.right
+                anchors.rightMargin: Style.spacing.controlPaddingX
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, parent.width / 2)
+                color: option.selected ? Commons.Color.menu.selectedText : Commons.Color.muted
+                text: option.modelData.fresh ? strings.t("pick.fresh") : option.modelData.cwd
+              }
+
+              PlainText {
+                anchors.left: optionNumber.right
+                anchors.right: optionCwd.left
+                anchors.rightMargin: Style.spacing.lg
+                anchors.verticalCenter: parent.verticalCenter
+                color: option.modelData.fresh ? Commons.Color.accent
+                  : (option.selected ? Commons.Color.menu.selectedText : Commons.Color.menu.text)
+                text: option.modelData.label
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.pickIndex = option.index
+                onDoubleClicked: {
+                  root.pickIndex = option.index
+                  root.runPicked()
+                }
+              }
+            }
+          }
+        }
+
         Flickable {
           id: detailFlick
-          visible: root.view === "detail"
+          visible: root.view === "detail" && !root.picking
           width: parent.width
           height: Math.max(root.rowHeight, card.listBudget)
           contentWidth: width
@@ -909,7 +1102,7 @@ Item {
 
         PlainText {
           id: emptyLine
-          visible: root.view === "list" && taskList.count === 0 && root.loadError === ""
+          visible: root.view === "list" && !root.picking && taskList.count === 0 && root.loadError === ""
           width: parent.width
           color: Commons.Color.muted
           text: root.emptyText
@@ -921,7 +1114,9 @@ Item {
           width: parent.width
           wrapMode: Text.Wrap
           color: Commons.Color.urgent
-          text: root.view === "detail" && root.detailError !== "" ? root.detailError : root.loadError
+          text: root.picking && root.pickError !== "" ? root.pickError
+            : root.view === "detail" && root.detailError !== "" ? root.detailError
+            : root.loadError
         }
 
         FontMetrics {

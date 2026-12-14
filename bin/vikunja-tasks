@@ -120,7 +120,8 @@ usage() {
 usage: vikunja-tasks list
        vikunja-tasks show <task-id>
        vikunja-tasks add <text> [default-project]
-       vikunja-tasks dispatch <task-id> [instructions]
+       vikunja-tasks workspaces
+       vikunja-tasks dispatch <task-id> [instructions] [workspace-id]
        vikunja-tasks done <task-id>
 EOF
   exit 2
@@ -372,6 +373,18 @@ create_worktree() {
   rm -f "$selection"
 }
 
+# Every herdr workspace with the cwd of its focused pane, else its first pane.
+list_workspaces() {
+  local workspace id cwd
+  herdr workspace list | jq -c '.result.workspaces[] | {id: .workspace_id, label}' |
+    while IFS= read -r workspace; do
+      id=$(jq -r .id <<<"$workspace")
+      cwd=$(herdr pane list --workspace "$id" |
+        jq -r 'first(.result.panes | (map(select(.focused)) + .)[] | .foreground_cwd // .cwd) // empty')
+      jq -c --arg cwd "$cwd" '. + {cwd: (if $cwd == "" then null else $cwd end)}' <<<"$workspace"
+    done | jq --slurp .
+}
+
 # The workspace labeled $1, created at $2 when herdr has none. A herdr that
 # cannot list its workspaces fails the dispatch rather than gaining a duplicate.
 ensure_workspace() {
@@ -405,12 +418,19 @@ notify() {
   notify-send --app-name=Vikunja "$1" "${2-}"
 }
 
+# Without a workspace id the task goes to the workspace labeled after its repo
+# or project, created when missing. With one it goes there, and a task without
+# a repo starts in that workspace's cwd.
 dispatch_task() {
-  local id=$1 instructions=$2 agent=$AGENT_PREFIX$1
-  local card title repo workspace_label workspace_cwd cwd workspace pane
+  local id=$1 instructions=$2 chosen=$3 agent=$AGENT_PREFIX$1
+  local card title repo workspace_label workspace_cwd cwd workspace pane entry
   if herdr agent get "$agent" >/dev/null 2>&1; then
     notify "Task #$id is already running" "herdr agent $agent"
     return
+  fi
+  if [[ -n $chosen ]]; then
+    entry=$(list_workspaces | jq -c --arg id "$chosen" 'first(.[] | select(.id == $id)) // empty')
+    [[ -n $entry ]] || die "no herdr workspace $chosen"
   fi
 
   card=$(fetch_card "$id")
@@ -426,7 +446,13 @@ dispatch_task() {
     cwd=$workspace_cwd
   fi
 
-  workspace=$(ensure_workspace "$workspace_label" "$workspace_cwd")
+  if [[ -n $chosen ]]; then
+    workspace=$chosen
+    workspace_label=$(jq -r .label <<<"$entry")
+    [[ -n $repo ]] || cwd=$(jq -r --arg fallback "$cwd" '.cwd // $fallback' <<<"$entry")
+  else
+    workspace=$(ensure_workspace "$workspace_label" "$workspace_cwd")
+  fi
   pane=$(herdr tab create --workspace "$workspace" --cwd "$cwd" --label "$(tab_label "$id" "$title")" --no-focus |
     jq -r .result.root_pane.pane_id)
   herdr agent start "$agent" --kind omp --pane "$pane" >/dev/null
@@ -481,13 +507,18 @@ main() {
       read_token
       add_task "$1" "${2-}"
       ;;
+    workspaces)
+      (($# == 0)) || usage
+      list_workspaces
+      ;;
     dispatch)
-      (($# == 1 || $# == 2)) || usage
+      (($# >= 1 && $# <= 3)) || usage
       require_task_id "$1"
+      [[ -z ${3-} || $3 =~ ^[A-Za-z0-9:_-]+$ ]] || die "workspace id must be a herdr id, got: $3"
       report_failures "dispatch #$1" "Dispatch of task #$1 failed"
       load_config
       read_token
-      dispatch_task "$1" "${2-}"
+      dispatch_task "$1" "${2-}" "${3-}"
       ;;
     done)
       (($# == 1)) || usage
