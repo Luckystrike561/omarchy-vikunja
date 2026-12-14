@@ -24,6 +24,9 @@ Item {
   readonly property int maxUrlChars: 500
   readonly property int maxErrorChars: 300
   readonly property int maxInstructionsChars: 2000
+  readonly property int maxAddChars: 4000
+  // Longest omp may take before vikunja-tasks add gives up.
+  readonly property int addTimeoutMs: 130000
   readonly property int maxDescriptionChars: 20000
   readonly property int maxComments: 50
   // Vikunja's scale: 1 low, 2 medium, 3 high, 4 urgent, 5 do now.
@@ -44,6 +47,8 @@ Item {
   property int selectedIndex: 0
   // Project title of the active tab, "" for every project.
   property string activeProject: ""
+  property bool adding: false
+  property int selectAfterRefresh: 0
   // "browse" reads single keys as commands. "filter" and "instructions" type
   // into the line above the list.
   property string inputMode: "browse"
@@ -95,6 +100,40 @@ Item {
       ready = true
     }
     onLoadFailed: ready = true
+  }
+
+  // vikunja-tasks add runs detached and rewrites this file once the task
+  // exists. The first read is an earlier add, so only a change counts. A file
+  // that did not exist yet cannot be watched, hence the poll while adding.
+  FileView {
+    id: lastAddedFile
+    property bool primed: false
+    property string seen: ""
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/vikunja-tasks/last-added.json"
+    blockLoading: true
+    printErrors: false
+    watchChanges: true
+    onFileChanged: reload()
+    onLoaded: {
+      var current = text()
+      if (primed && current !== seen) root.taskAdded(current)
+      seen = current
+      primed = true
+    }
+    onLoadFailed: primed = true
+  }
+
+  Timer {
+    interval: 1000
+    repeat: true
+    running: root.adding
+    onTriggered: lastAddedFile.reload()
+  }
+
+  Timer {
+    id: addTimeout
+    interval: root.addTimeoutMs
+    onTriggered: root.adding = false
   }
 
   Commons.Translations {
@@ -197,6 +236,7 @@ Item {
     else if (event.key === Qt.Key_Backtab) root.cycleTab(-1)
     else if (key >= "1" && key <= "9") root.selectTab(Number(key) - 1)
     else if (key === "a") root.dispatchSelected("")
+    else if (key === "n") root.beginInput("add")
     else if (key === "/") root.beginInput("filter")
     else if (key === "i") root.beginInput("instructions")
     else if (key === "d") root.completeSelected()
@@ -329,7 +369,46 @@ Item {
     root.loadError = ""
     root.tasks = parsed.slice(0, maxTasks).map(sanitizedTask).filter(function(task) { return task !== null })
     if (!root.tasks.some(function(task) { return task.project === root.activeProject })) root.activeProject = ""
+    selectPendingTask()
     moveSelection(0)
+  }
+
+  function addTask(text) {
+    var request = boundedText(text, maxAddChars).trim()
+    leaveInput()
+    if (request === "") return
+    Quickshell.execDetached([cli, "add", request, activeProject])
+    root.adding = true
+    addTimeout.restart()
+  }
+
+  function taskAdded(raw) {
+    var saved
+    try {
+      saved = JSON.parse(raw)
+    } catch (error) {
+      saved = null
+    }
+    var id = Number(saved && saved.id)
+    root.adding = false
+    addTimeout.stop()
+    if (!Number.isInteger(id) || id <= 0) return
+    root.selectAfterRefresh = id
+    refresh()
+  }
+
+  // Shows the task an add created: its tab if the active one hides it, then
+  // its row.
+  function selectPendingTask() {
+    var id = root.selectAfterRefresh
+    if (id === 0) return
+    root.selectAfterRefresh = 0
+    var task = root.tasks.find(function(candidate) { return candidate.id === id })
+    if (!task) return
+    if (root.activeProject !== "" && root.activeProject !== task.project) root.activeProject = task.project
+    root.filterText = ""
+    inputLine.text = ""
+    root.selectedIndex = Math.max(0, root.visibleTasks.findIndex(function(candidate) { return candidate.id === id }))
   }
 
   function moveSelection(delta) {
@@ -378,6 +457,7 @@ Item {
 
   function submitInput(text) {
     if (root.inputMode === "instructions") dispatchSelected(text)
+    else if (root.inputMode === "add") addTask(text)
     else leaveInput()
   }
 
@@ -410,9 +490,11 @@ Item {
     return parts.filter(function(part) { return part !== "" }).join("  ·  ")
   }
 
-  readonly property string statusText: listProcess.running && !loaded
-    ? strings.t("status.loading")
-    : strings.tn("status.count", visibleTasks.length).arg(Commons.I18n.formatNumber(visibleTasks.length))
+  readonly property string statusText: adding
+    ? strings.t("status.adding")
+    : (listProcess.running && !loaded
+      ? strings.t("status.loading")
+      : strings.tn("status.count", visibleTasks.length).arg(Commons.I18n.formatNumber(visibleTasks.length)))
 
   readonly property string emptyText: !loaded
     ? strings.t("status.loading")
@@ -420,6 +502,7 @@ Item {
 
   readonly property string hintText: inputMode === "instructions"
     ? strings.t("hints.instructions")
+    : inputMode === "add" ? strings.t("hints.add")
     : (inputMode === "filter" ? strings.t("hints.filter")
       : (view === "detail" ? strings.t("hints.detail") : strings.t("hints.browse")))
 
@@ -614,7 +697,9 @@ Item {
             color: Commons.Color.muted
             text: root.inputMode === "instructions"
               ? strings.t("input.instructions").arg(root.currentTask ? root.currentTask.id : "")
-              : "/"
+              : root.inputMode === "add"
+                ? (root.activeProject !== "" ? strings.t("input.addIn").arg(root.activeProject) : strings.t("input.add"))
+                : "/"
           }
 
           TextInput {
@@ -626,7 +711,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             clip: true
             readOnly: !root.editing
-            maximumLength: root.maxInstructionsChars
+            maximumLength: root.inputMode === "add" ? root.maxAddChars : root.maxInstructionsChars
             color: Commons.Color.menu.text
             selectionColor: Commons.Color.accent
             font.family: Style.font.menuFamily

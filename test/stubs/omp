@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Logs the flags, keeps the prompt (the last argument) for assertions, and
+# yields STUB_OMP_RESULT, failing like omp does when there is none.
+set -euo pipefail
+
+printf 'omp %s\n' "${*:1:$#-1}" >>"$STUB_LOG"
+printf '%s\n' "${!#}" >"$BATS_TEST_TMPDIR/omp-prompt"
+[[ -n ${STUB_OMP_RESULT-} ]] || exit 1
+printf '%s\n' "$STUB_OMP_RESULT"

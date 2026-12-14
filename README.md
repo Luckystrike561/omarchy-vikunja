@@ -37,6 +37,7 @@ In the list:
 |---|---|
 | `j` `k` `↑` `↓` | Move |
 | `Enter`, double click | Show the task: description, labels, due date, comments |
+| `n` | Add a task: type it in your words, omp fills in the rest |
 | `a` | Run the task with omp |
 | `i` | Run it with extra instructions for omp |
 | `d` | Mark it done |
@@ -76,8 +77,19 @@ Narrow `VIKUNJA_FILTER` to keep tasks you have not vetted out of the overlay, fo
 example `done = false && labels in 4` where 4 is the id of an `omp` label
 (Vikunja filters labels by id, not title).
 
-A dispatch runs detached from the shell. Its errors go to
-`~/.local/state/vikunja-tasks/dispatch.log`, and a failure raises a
+## Adding a task
+
+`n` opens a line for a task in plain words, such as `urgent: fix the curie
+login redirect by friday`. `vikunja-tasks add` asks omp, with no tools, to
+turn it into a title, a Markdown description, a due date, a priority, a
+project and labels, then checks each field itself before creating the task:
+an unknown project falls back to the active tab's (else `Inbox`), only labels
+that exist or a `repo:<name>` label for a known checkout are kept, and a due
+date that is not ISO 8601 is dropped. The list refreshes and selects the new
+task once it exists. From a terminal: `vikunja-tasks add "<text>" [project]`.
+
+A dispatch or an add runs detached from the shell. Its errors go to
+`~/.local/state/vikunja-tasks/vikunja-tasks.log`, and a failure raises a
 notification.
 
 ## Develop

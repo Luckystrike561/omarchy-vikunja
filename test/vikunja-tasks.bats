@@ -123,7 +123,7 @@ vikunja_tasks() {
   STUB_WORKSPACES=$BATS_TEST_TMPDIR/missing.json run vikunja_tasks dispatch 3
   [ "$status" -ne 0 ]
   grep -q 'notify-send --urgency=critical --app-name=Vikunja Dispatch of task #3 failed' "$STUB_LOG"
-  grep -q 'dispatch #3' "$XDG_STATE_HOME/vikunja-tasks/dispatch.log"
+  grep -q 'dispatch #3' "$XDG_STATE_HOME/vikunja-tasks/vikunja-tasks.log"
 }
 
 @test "dispatch and done refuse anything but a task id" {
@@ -154,6 +154,47 @@ vikunja_tasks() {
   [ "$status" -eq 0 ]
   [ "$(jq -c '.comments' <<<"$output")" = '[]' ]
   [ "$(jq -r '.description' <<<"$output")" = '' ]
+}
+
+@test "add creates the task omp proposes in its project, with existing and repo labels" {
+  export STUB_OMP_RESULT='{"title":"  Fix the\nlogin redirect ","description":"From **Luc**","due":"2027-01-08T18:00:00+01:00","priority":4,"project":"Work","labels":["urgent","repo:curie","made-up","repo:nowhere"]}'
+  run vikunja_tasks add 'urgent: fix the curie login redirect by friday'
+  [ "$status" -eq 0 ]
+  grep -qF 'curl POST /api/v2/projects/2/tasks?format=markdown  body={"title":"Fix the login redirect","description":"From **Luc**","due_date":"2027-01-08T18:00:00+01:00","priority":4}' "$STUB_LOG"
+  grep -qF 'curl POST /api/v2/labels  body={"title":"repo:curie"}' "$STUB_LOG"
+  grep -qF 'curl PUT /api/v2/tasks/3/labels/bulk  body={"labels":[{"id":1,"title":"urgent"},{"id":99,"title":"repo:curie"}]}' "$STUB_LOG"
+  [ "$(jq -r .id "$XDG_STATE_HOME/vikunja-tasks/last-added.json")" = 3 ]
+  [ "$(jq -r .id <<<"$output")" = 3 ]
+}
+
+@test "add hands omp the request, the projects, labels and repos, and no tools" {
+  export STUB_OMP_RESULT='{"title":"Plan","description":"","due":null,"priority":0,"project":"","labels":[]}'
+  run vikunja_tasks add 'plan the trip' Personal
+  [ "$status" -eq 0 ]
+  grep -q -- '--no-tools' "$STUB_LOG"
+  grep -qx 'plan the trip' "$BATS_TEST_TMPDIR/omp-prompt"
+  grep -q '^Projects: \["Inbox","Work","Personal","keyboard"\]$' "$BATS_TEST_TMPDIR/omp-prompt"
+  grep -q '^Default project: Personal$' "$BATS_TEST_TMPDIR/omp-prompt"
+  grep -q '^Repositories: \["curie","keyboard"\]$' "$BATS_TEST_TMPDIR/omp-prompt"
+  grep -qF 'curl POST /api/v2/projects/3/tasks?format=markdown' "$STUB_LOG"
+}
+
+@test "add falls back to the default project and drops a malformed due date and priority" {
+  export STUB_OMP_RESULT='{"title":"Call bank","description":"","due":"next friday","priority":9,"project":"Nope","labels":[]}'
+  run vikunja_tasks add 'call the bank'
+  [ "$status" -eq 0 ]
+  grep -qF 'curl POST /api/v2/projects/1/tasks?format=markdown  body={"title":"Call bank","description":"","due_date":null,"priority":5}' "$STUB_LOG"
+  run ! grep -q 'labels/bulk' "$STUB_LOG"
+}
+
+@test "add writes nothing when omp fails or proposes no title" {
+  run vikunja_tasks add 'anything'
+  [ "$status" -ne 0 ]
+  export STUB_OMP_RESULT='{"title":"   ","description":"","due":null,"priority":0,"project":"","labels":[]}'
+  run vikunja_tasks add 'anything'
+  [ "$status" -ne 0 ]
+  run ! grep -q 'curl POST' "$STUB_LOG"
+  [ ! -e "$XDG_STATE_HOME/vikunja-tasks/last-added.json" ]
 }
 
 @test "done marks the task done with a merge patch" {

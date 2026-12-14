@@ -35,6 +35,10 @@ case $method:$path in
     ;;
   GET:/api/v2/tasks/*) jq -s --argjson id "${path##*/}" 'first(.[].items[] | select(.id == $id))' "$FIXTURES"/tasks-page-*.json ;;
   PATCH:/api/v2/tasks/*) echo '{}' ;;
+  POST:/api/v2/projects/*/tasks*) echo '{"id":3}' ;;
+  GET:/api/v2/labels) cat "$FIXTURES/labels.json" ;;
+  POST:/api/v2/labels) jq -c '{id: 99, title}' <<<"$body" ;;
+  PUT:/api/v2/tasks/*/labels/bulk) echo '{}' ;;
   *)
     echo "curl stub: no fixture for $method $path" >&2
     exit 22
