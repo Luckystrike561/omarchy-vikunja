@@ -66,8 +66,11 @@ agent is alive does nothing. Once the agent is gone it reuses the worktree.
 named after the repo or project. When none has that name, a "new workspace"
 entry comes first and creates it. Picking another workspace opens the tab
 there: a repo task still runs in its worktree, a task without a repo starts in
-that workspace's cwd. From a terminal: `vikunja-tasks workspaces`, then
-`vikunja-tasks dispatch <task-id> "<instructions>" <workspace-id>`.
+that workspace's cwd. The last entry always creates a fresh workspace under a
+name you type, prefilled with the repo or project, at the repo or else
+`VIKUNJA_SCRATCH_DIR`. From a terminal: `vikunja-tasks workspaces`, then
+`vikunja-tasks dispatch <task-id> "<instructions>" --workspace <id>` or
+`--new-workspace "<name>"`.
 
 `/vikunja-task` reads the task through the vikunja MCP server, does the work,
 opens a draft pull request for a repo task, and comments on the task. It never

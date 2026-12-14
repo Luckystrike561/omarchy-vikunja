@@ -25,6 +25,7 @@ Item {
   readonly property int maxErrorChars: 300
   readonly property int maxInstructionsChars: 2000
   readonly property int maxAddChars: 4000
+  readonly property int maxWorkspaceLabelChars: 60
   // Longest omp may take before vikunja-tasks add gives up.
   readonly property int addTimeoutMs: 130000
   readonly property int maxDescriptionChars: 20000
@@ -275,13 +276,9 @@ Item {
     else if (event.key === Qt.Key_Down || key === "j") root.movePick(1)
     else if (event.key === Qt.Key_Up || key === "k") root.movePick(-1)
     else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.runPicked()
-    else if (key >= "1" && key <= "9") {
-      var index = Number(key) - 1
-      if (index < root.pickOptions.length) {
-        root.pickIndex = index
-        root.runPicked()
-      }
-    } else return false
+    // A digit only moves the cursor: one stray key must never start an agent.
+    else if (key >= "1" && key <= "9") root.pickIndex = Math.min(Number(key) - 1, root.pickOptions.length - 1)
+    else return false
     return true
   }
 
@@ -478,26 +475,50 @@ Item {
     var existing = parsed.filter(function(entry) { return entry && /^[A-Za-z0-9:_-]+$/.test(String(entry.id)) })
       .slice(0, maxTasks)
       .map(function(entry) {
-        return { id: String(entry.id), label: boundedText(entry.label, maxNameChars), cwd: boundedText(entry.cwd, maxUrlChars), fresh: false }
+        return { kind: "existing", id: String(entry.id), label: boundedText(entry.label, maxNameChars), cwd: boundedText(entry.cwd, maxUrlChars) }
       })
-    var task = root.tasks.find(function(candidate) { return candidate.id === root.pickTaskId }) || currentTask
-    var wanted = task ? autoWorkspaceLabel(task) : ""
+    var wanted = pickTask() ? autoWorkspaceLabel(pickTask()) : ""
     var match = existing.findIndex(function(entry) { return entry.label === wanted })
-    root.pickOptions = match >= 0 || wanted === "" ? existing : [{ id: "", label: wanted, cwd: "", fresh: true }].concat(existing)
-    root.pickIndex = Math.max(0, match)
+    var auto = match >= 0 || wanted === "" ? [] : [{ kind: "auto", id: "", label: wanted, cwd: "" }]
+    var named = [{ kind: "named", id: "", label: strings.t("pick.named"), cwd: "" }]
+    root.pickOptions = auto.concat(existing, named)
+    root.pickIndex = match >= 0 ? match + auto.length : 0
+  }
+
+  function pickTask() {
+    return root.tasks.find(function(candidate) { return candidate.id === root.pickTaskId }) || currentTask
   }
 
   function movePick(delta) {
     root.pickIndex = Math.max(0, Math.min(root.pickOptions.length - 1, root.pickIndex + delta))
   }
 
-  // An empty id lets the CLI create the workspace named after the repo or project.
+  // "auto" lets the CLI find or create the workspace named after the repo or
+  // project, "named" asks for the label of a fresh one first.
   function runPicked() {
     var option = root.pickOptions[root.pickIndex]
     if (!option) return
-    Quickshell.execDetached([cli, "dispatch", String(root.pickTaskId), root.pickInstructions, option.id])
+    if (option.kind === "named") {
+      beginInput("workspace")
+      var task = pickTask()
+      inputLine.text = task ? boundedText(autoWorkspaceLabel(task), maxWorkspaceLabelChars) : ""
+      inputLine.selectAll()
+      return
+    }
+    dispatchTo(option.kind === "existing" ? ["--workspace", option.id] : [])
+  }
+
+  function dispatchTo(workspaceArgs) {
+    Quickshell.execDetached([cli, "dispatch", String(root.pickTaskId), root.pickInstructions].concat(workspaceArgs))
     root.picking = false
     dismiss()
+  }
+
+  function dispatchToNewWorkspace(label) {
+    var clean = boundedText(label, maxWorkspaceLabelChars).replace(/[\u0000-\u001f\u007f]/g, " ").trim()
+    if (clean === "") return
+    leaveInput()
+    dispatchTo(["--new-workspace", clean])
   }
 
   function completeSelected() {
@@ -538,6 +559,7 @@ Item {
       leaveInput()
       openPicker(text)
     }
+    else if (root.inputMode === "workspace") dispatchToNewWorkspace(text)
     else if (root.inputMode === "add") addTask(text)
     else leaveInput()
   }
@@ -581,7 +603,9 @@ Item {
     ? strings.t("status.loading")
     : (filterText !== "" ? strings.t("empty.filtered") : strings.t("empty.none"))
 
-  readonly property string hintText: picking
+  readonly property string hintText: inputMode === "workspace"
+    ? strings.t("hints.workspace")
+    : picking
     ? strings.t("hints.pick")
     : inputMode === "instructions"
     ? strings.t("hints.instructions")
@@ -804,6 +828,7 @@ Item {
               ? strings.t("input.instructions").arg(root.currentTask ? root.currentTask.id : "")
               : root.inputMode === "add"
                 ? (root.activeProject !== "" ? strings.t("input.addIn").arg(root.activeProject) : strings.t("input.add"))
+                : root.inputMode === "workspace" ? strings.t("input.workspace")
                 : "/"
           }
 
@@ -816,7 +841,9 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             clip: true
             readOnly: !root.editing
-            maximumLength: root.inputMode === "add" ? root.maxAddChars : root.maxInstructionsChars
+            maximumLength: root.inputMode === "add" ? root.maxAddChars
+              : root.inputMode === "workspace" ? root.maxWorkspaceLabelChars
+              : root.maxInstructionsChars
             color: Commons.Color.menu.text
             selectionColor: Commons.Color.accent
             font.family: Style.font.menuFamily
@@ -982,7 +1009,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, parent.width / 2)
                 color: option.selected ? Commons.Color.menu.selectedText : Commons.Color.muted
-                text: option.modelData.fresh ? strings.t("pick.fresh") : option.modelData.cwd
+                text: option.modelData.kind === "auto" ? strings.t("pick.fresh") : option.modelData.cwd
               }
 
               PlainText {
@@ -990,7 +1017,7 @@ Item {
                 anchors.right: optionCwd.left
                 anchors.rightMargin: Style.spacing.lg
                 anchors.verticalCenter: parent.verticalCenter
-                color: option.modelData.fresh ? Commons.Color.accent
+                color: option.modelData.kind !== "existing" ? Commons.Color.accent
                   : (option.selected ? Commons.Color.menu.selectedText : Commons.Color.menu.text)
                 text: option.modelData.label
               }

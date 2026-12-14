@@ -119,26 +119,49 @@ vikunja_tasks() {
 }
 
 @test "dispatch to a chosen workspace keeps the repo worktree as cwd" {
-  run vikunja_tasks dispatch 3 '' w-specs
+  run vikunja_tasks dispatch 3 '' --workspace w-specs
   [ "$status" -eq 0 ]
   grep -qx "herdr tab create --workspace w-specs --cwd $STUB_WORKTREES/vikunja-3 --label #3 Fix login --no-focus" "$STUB_LOG"
   run ! grep -q 'workspace create' "$STUB_LOG"
 }
 
 @test "dispatch of a task without a repo to a chosen workspace starts in its cwd" {
-  run vikunja_tasks dispatch 5 'go' w-curie
+  run vikunja_tasks dispatch 5 'go' --workspace w-curie
   [ "$status" -eq 0 ]
   grep -qx "herdr tab create --workspace w-curie --cwd /stub/w-curie/fg --label #5 Plan holiday --no-focus" "$STUB_LOG"
   grep -qx 'herdr agent prompt vikunja-5 /vikunja-task 5 go' "$STUB_LOG"
 }
 
 @test "dispatch refuses a workspace herdr does not have, or a malformed id" {
-  run vikunja_tasks dispatch 3 '' w-gone
+  run vikunja_tasks dispatch 3 '' --workspace w-gone
   [ "$status" -ne 0 ]
   run ! grep -q 'tab create' "$STUB_LOG"
   run ! grep -q lazyworktree "$STUB_LOG"
-  run vikunja_tasks dispatch 5 '' 'w; rm -rf ~'
+  run vikunja_tasks dispatch 5 '' --workspace 'w; rm -rf ~'
   [ "$status" -eq 1 ]
+}
+
+@test "dispatch to a new workspace creates it even when one has that label" {
+  run vikunja_tasks dispatch 3 --new-workspace curie
+  [ "$status" -eq 0 ]
+  grep -qx "herdr workspace create --cwd $BATS_TEST_TMPDIR/project/curie --label curie --no-focus" "$STUB_LOG"
+  grep -qx "herdr tab create --workspace w-new --cwd $STUB_WORKTREES/vikunja-3 --label #3 Fix login --no-focus" "$STUB_LOG"
+  grep -qx 'herdr agent prompt vikunja-3 /vikunja-task 3' "$STUB_LOG"
+}
+
+@test "dispatch to a new workspace for a task without a repo starts in the scratch dir" {
+  run vikunja_tasks dispatch 5 'go' --new-workspace 'Holiday plans'
+  [ "$status" -eq 0 ]
+  grep -qx "herdr workspace create --cwd $VIKUNJA_SCRATCH_DIR --label Holiday plans --no-focus" "$STUB_LOG"
+  grep -qx "herdr tab create --workspace w-new --cwd $VIKUNJA_SCRATCH_DIR --label #5 Plan holiday --no-focus" "$STUB_LOG"
+}
+
+@test "dispatch refuses an empty or multi-line new workspace label" {
+  run vikunja_tasks dispatch 5 '' --new-workspace ''
+  [ "$status" -eq 1 ]
+  run vikunja_tasks dispatch 5 '' --new-workspace $'a\nb'
+  [ "$status" -eq 1 ]
+  run ! grep -q 'workspace create' "$STUB_LOG"
 }
 
 @test "dispatch leaves a task alone when its agent is already running" {
