@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-#MISE description="Take the plugin off the bar and remove the links install made, keeping the config"
+#MISE description="Remove the keybinding and the links install made, keeping the config"
 set -euo pipefail
 
 root=${MISE_PROJECT_ROOT:?run through mise run uninstall}
 config_dir=${XDG_CONFIG_HOME:-$HOME/.config}
 omp_dir=${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}
+bindings=$config_dir/hypr/bindings.lua
+begin_marker="-- >>> mise:vikunja >>> managed by mise — do not edit between markers"
+end_marker="-- <<< mise:vikunja <<<"
 
 # Only links into this checkout are ours to remove.
 unlink_ours() {
@@ -13,6 +16,14 @@ unlink_ours() {
   rm "$target"
   echo "removed $target"
 }
+
+if [[ -f $bindings ]]; then
+  kept=$(awk -v begin="$begin_marker" -v end="$end_marker" \
+    '$0 == begin { skip = 1 } !skip { print } $0 == end { skip = 0 }' "$bindings")
+  printf '%s\n' "$kept" >"$bindings"
+  hyprctl reload >/dev/null
+  echo "removed the keybinding from $bindings"
+fi
 
 omarchy plugin disable "$PLUGIN_ID" || true
 unlink_ours "$config_dir/omarchy/plugins/$PLUGIN_ID"

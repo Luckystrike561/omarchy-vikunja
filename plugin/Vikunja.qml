@@ -1,19 +1,21 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Bar icon counting open Vikunja tasks, and a keyboard-driven panel over them.
-// Every Vikunja and herdr call goes through the vikunja-tasks CLI, so the shell
-// never holds the API token.
-Panel {
+// Floating, keyboard-driven list of open Vikunja tasks, summoned by
+// `omarchy-shell shell toggle luckystrike561.vikunja`. Every Vikunja and herdr
+// call goes through the vikunja-tasks CLI, so the shell never holds the token.
+Item {
   id: root
-  moduleName: "luckystrike561.vikunja"
-  ipcTarget: "luckystrike561.vikunja"
-  manageIpc: false
 
+  property var shell: null
+  property var manifest: null
+
+  readonly property string pluginId: (manifest && manifest.id) || "luckystrike561.vikunja"
   readonly property string cli: "vikunja-tasks"
   readonly property int maxTasks: 200
   readonly property int maxTitleChars: 200
@@ -25,8 +27,8 @@ Panel {
   readonly property int maxInstructionsChars: 2000
   readonly property int maxVisibleRows: 12
   readonly property int maxPreviewLines: 6
-  readonly property int millisecondsPerSecond: 1000
 
+  property bool opened: false
   property var tasks: []
   property bool loaded: false
   property string loadError: ""
@@ -39,16 +41,11 @@ Panel {
   property string listErrors: ""
   property string completeErrors: ""
 
-  readonly property int refreshIntervalSec: Math.max(0, Number(setting("refreshIntervalSec", 600)) || 0)
   readonly property var visibleTasks: matchingTasks(tasks, filterText)
   readonly property var selectedTask: visibleTasks.length > 0 ? visibleTasks[Math.min(selectedIndex, visibleTasks.length - 1)] : null
   readonly property bool editing: inputMode !== "browse"
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
-  readonly property Item inputLine: panel.loadedContent ? panel.loadedContent.inputLine : null
-  readonly property Item keyCatcher: panel.loadedContent
-
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  readonly property int rowHeight: Style.spacing.popupRowHeight
 
   onFilterTextChanged: selectedIndex = 0
 
@@ -57,24 +54,27 @@ Panel {
     directory: Qt.resolvedUrl("i18n")
   }
 
-  function open() {
-    refresh()
-    root.controller.show()
-  }
-
-  function close() {
+  // Called by the shell on every summon.
+  function open(payloadJson) {
+    root.opened = true
     leaveInput()
-    root.controller.hide()
+    refresh()
   }
 
-  function toggle() {
-    if (root.opened) root.close()
-    else root.open()
+  // Called by the shell when it hides the plugin.
+  function close() {
+    root.opened = false
+    root.inputMode = "browse"
   }
 
   function dismiss() {
+    root.close()
+    if (root.shell && typeof root.shell.hide === "function") root.shell.hide(root.pluginId)
+  }
+
+  function stepBack() {
     if (root.filterText !== "") clearFilter()
-    else close()
+    else dismiss()
   }
 
   function refresh() {
@@ -149,7 +149,7 @@ Panel {
     var task = selectedTask
     if (!task) return
     Quickshell.execDetached([cli, "dispatch", String(task.id), boundedText(instructions, maxInstructionsChars)])
-    close()
+    dismiss()
   }
 
   function completeSelected() {
@@ -164,26 +164,25 @@ Panel {
     var task = selectedTask
     if (!task || !/^https?:\/\//.test(task.url)) return
     Qt.openUrlExternally(task.url)
-    close()
+    dismiss()
   }
 
   function beginInput(mode) {
     if (mode === "instructions" && !selectedTask) return
     root.inputMode = mode
-    if (!inputLine) return
     inputLine.text = mode === "filter" ? root.filterText : ""
-    Qt.callLater(function() { if (root.inputLine) root.inputLine.forceActiveFocus() })
+    Qt.callLater(function() { inputLine.forceActiveFocus() })
   }
 
   function leaveInput() {
     root.inputMode = "browse"
-    if (inputLine) inputLine.text = root.filterText
-    if (keyCatcher) keyCatcher.forceActiveFocus()
+    inputLine.text = root.filterText
+    Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
   function clearFilter() {
     root.filterText = ""
-    if (inputLine) inputLine.text = ""
+    inputLine.text = ""
   }
 
   function submitInput(text) {
@@ -215,24 +214,6 @@ Panel {
   readonly property string hintText: inputMode === "instructions"
     ? strings.t("hints.instructions")
     : (inputMode === "filter" ? strings.t("hints.filter") : strings.t("hints.browse"))
-
-  ShellIpc {
-    target: root.ipcTarget
-    function open(): void { root.open() }
-    function close(): void { root.close() }
-    function show(): void { root.open() }
-    function hide(): void { root.close() }
-    function toggle(): void { root.toggle() }
-    function refresh(): void { root.refresh() }
-  }
-
-  Timer {
-    interval: Math.max(1, root.refreshIntervalSec) * root.millisecondsPerSecond
-    running: root.refreshIntervalSec > 0
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: root.refresh()
-  }
 
   Process {
     id: listProcess
@@ -270,50 +251,66 @@ Panel {
     }
   }
 
-  BarIconButton {
-    id: button
-    anchors.fill: parent
-    bar: root.bar
-    text: "\u{F0756}"
-    labelText: root.tasks.length > 0 ? Commons.I18n.formatNumber(root.tasks.length) : ""
-    tooltipText: strings.t("tooltip")
-    onPressed: function(mouseButton) {
-      if (mouseButton === Qt.MiddleButton) root.refresh()
-      else root.toggle()
-    }
-  }
+  OverlayWindow {
+    id: window
+    shown: root.opened
+    WlrLayershell.namespace: "omarchy-vikunja"
 
-  KeyboardPanel {
-    id: panel
-    anchorItem: button
-    owner: root
-    bar: root.bar
-    open: root.opened
-    focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(560))
-    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
-
-    content: PanelKeyCatcher {
-      id: keyCatcher
-      property alias inputLine: inputLine
+    Rectangle {
       anchors.fill: parent
-      implicitHeight: column.implicitHeight
-      blocked: root.editing
-      onMoveRequested: function(dx, dy) { if (dy !== 0) root.moveSelection(dy) }
-      onActivateRequested: root.dispatchSelected("")
-      onCloseRequested: root.dismiss()
-      onTabRequested: function(direction) { root.switchPanel(direction) }
-      onTextKey: function(key) {
-        if (key === "/") root.beginInput("filter")
-        else if (key === "i") root.beginInput("instructions")
-        else if (key === "d") root.completeSelected()
-        else if (key === "o") root.openSelected()
-        else if (key === "r") root.refresh()
+      color: Commons.Color.menu.scrim
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      onClicked: root.dismiss()
+    }
+
+    BorderSurface {
+      id: card
+      width: Math.min(Style.space(760), window.width - Style.gapsOut * 2)
+      height: Math.min(column.implicitHeight + card.contentTopInset + card.contentBottomInset,
+                       window.height - Style.gapsOut * 2)
+      anchors.centerIn: parent
+      radius: Style.cornerRadius
+      color: Commons.Color.menu.background
+      borderSpec: Border.surfaceSpec("menu", "border", Commons.Color.menu.border, Math.max(1, Style.space(2)))
+      padding: Style.spacing.panelPadding
+
+      MouseArea { anchors.fill: parent; onClicked: {} }
+
+      Item {
+        id: keyCatcher
+        anchors.fill: parent
+        focus: true
+
+        Keys.onPressed: function(event) {
+          if (root.editing) return
+          var key = event.text
+          if (event.key === Qt.Key_Escape) root.stepBack()
+          else if (event.key === Qt.Key_Down || key === "j") root.moveSelection(1)
+          else if (event.key === Qt.Key_Up || key === "k") root.moveSelection(-1)
+          else if (event.key === Qt.Key_PageDown) root.moveSelection(root.maxVisibleRows)
+          else if (event.key === Qt.Key_PageUp) root.moveSelection(-root.maxVisibleRows)
+          else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.dispatchSelected("")
+          else if (key === "/") root.beginInput("filter")
+          else if (key === "i") root.beginInput("instructions")
+          else if (key === "d") root.completeSelected()
+          else if (key === "o") root.openSelected()
+          else if (key === "r") root.refresh()
+          else return
+          event.accepted = true
+        }
       }
 
       Column {
         id: column
-        width: parent.width
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.topMargin: card.contentTopInset
+        anchors.leftMargin: card.contentLeftInset
+        anchors.rightMargin: card.contentRightInset
         spacing: Style.spacing.lg
 
         Item {
@@ -324,7 +321,7 @@ Panel {
             id: titleText
             anchors.left: parent.left
             text: strings.t("title")
-            font.pixelSize: Style.font.subtitle
+            font.pixelSize: Style.font.title
             font.bold: true
           }
 
@@ -364,9 +361,9 @@ Panel {
             clip: true
             readOnly: !root.editing
             maximumLength: root.maxInstructionsChars
-            color: Commons.Color.popups.text
+            color: Commons.Color.menu.text
             selectionColor: Commons.Color.accent
-            font.family: Style.font.family
+            font.family: Style.font.menuFamily
             font.pixelSize: Style.font.body
             onTextChanged: if (root.inputMode === "filter") root.filterText = text
             Keys.onPressed: function(event) {
@@ -383,7 +380,7 @@ Panel {
         ListView {
           id: taskList
           width: parent.width
-          height: Math.min(count, root.maxVisibleRows) * Style.spacing.popupRowHeight
+          height: Math.min(count, root.maxVisibleRows) * root.rowHeight
           visible: count > 0
           clip: true
           interactive: count > root.maxVisibleRows
@@ -397,18 +394,19 @@ Panel {
             id: row
             required property var modelData
             required property int index
+            readonly property bool selected: row.index === root.selectedIndex
             width: taskList.width
-            height: Style.spacing.popupRowHeight
+            height: root.rowHeight
             radius: Style.cornerRadius
-            color: row.index === root.selectedIndex ? Style.hoverFill : "transparent"
+            color: row.selected ? Commons.Color.menu.selectedBackground : "transparent"
 
             PlainText {
               id: idText
               anchors.left: parent.left
               anchors.leftMargin: Style.spacing.controlPaddingX
               anchors.verticalCenter: parent.verticalCenter
-              width: Style.space(44)
-              color: Commons.Color.muted
+              width: Style.space(48)
+              color: row.selected ? Commons.Color.menu.selectedText : Commons.Color.muted
               text: "#" + row.modelData.id
             }
 
@@ -417,7 +415,8 @@ Panel {
               anchors.right: parent.right
               anchors.rightMargin: Style.spacing.controlPaddingX
               anchors.verticalCenter: parent.verticalCenter
-              color: root.isOverdue(row.modelData) ? Commons.Color.urgent : Commons.Color.muted
+              color: root.isOverdue(row.modelData) ? Commons.Color.urgent
+                : (row.selected ? Commons.Color.menu.selectedText : Commons.Color.muted)
               text: root.dueLabel(row.modelData)
             }
 
@@ -426,8 +425,9 @@ Panel {
               anchors.right: dueText.left
               anchors.rightMargin: dueText.text !== "" ? Style.spacing.lg : 0
               anchors.verticalCenter: parent.verticalCenter
-              width: Math.min(implicitWidth, Style.space(120))
-              color: row.modelData.repo !== "" ? Commons.Color.accent : Commons.Color.muted
+              width: Math.min(implicitWidth, Style.space(140))
+              color: row.modelData.repo !== "" ? Commons.Color.accent
+                : (row.selected ? Commons.Color.menu.selectedText : Commons.Color.muted)
               text: row.modelData.repo !== "" ? row.modelData.repo : row.modelData.project
             }
 
@@ -436,6 +436,7 @@ Panel {
               anchors.right: targetText.left
               anchors.rightMargin: Style.spacing.lg
               anchors.verticalCenter: parent.verticalCenter
+              color: row.selected ? Commons.Color.menu.selectedText : Commons.Color.menu.text
               text: row.modelData.title
             }
 

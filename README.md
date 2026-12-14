@@ -1,12 +1,12 @@
 # omarchy-vikunja
 
-Your open Vikunja tasks in the Omarchy bar, driven from the keyboard. Enter on a
+Your open Vikunja tasks in a floating overlay, driven from the keyboard. Enter on a
 task hands it to omp in herdr: in the workspace of the task's repo, in a fresh
 worktree, as the herdr agent `vikunja-<id>`.
 
 ```mermaid
 flowchart LR
-  P[Omarchy panel] -->|task id| D[vikunja-tasks dispatch]
+  P[Omarchy overlay] -->|task id| D[vikunja-tasks dispatch]
   D --> W[lazyworktree vikunja-id]
   W --> H[herdr tab in the repo's workspace]
   H --> O["omp /vikunja-task id"]
@@ -17,17 +17,17 @@ flowchart LR
 
 ```sh
 mise install          # bats, jq, shellcheck, shfmt
-mise run install      # links, config, plugin on the bar
+mise run install      # links, config, keybinding
 ```
 
 `install` links `bin/vikunja-tasks` into `~/.local/bin`, `omp/vikunja-task.md`
 into `~/.omp/agent/commands`, and `plugin/` into
 `~/.config/omarchy/plugins/luckystrike561.vikunja`, so edits here are live. It
 writes `~/.config/vikunja-tasks/config` from `config.example` the first time.
-`mise run uninstall` takes it all back out and keeps the config.
-
-Summon the panel from a Hyprland binding with
-`omarchy-shell luckystrike561.vikunja toggle`.
+It binds `VIKUNJA_KEYBIND` from `mise.toml` (`SUPER + ALT + T`) to the overlay
+in a marked block of `~/.config/hypr/bindings.lua`. Change the key there and run
+`install` again to move it. `mise run uninstall` takes it all back out and keeps
+the config.
 
 ## Keys
 
@@ -41,7 +41,6 @@ Summon the panel from a Hyprland binding with
 | `/` | Filter by title, project, repo or label |
 | `r` | Refresh |
 | `Esc` | Clear the filter, then close |
-| `Tab` | Next panel on the bar |
 
 ## Where a task runs
 
@@ -62,11 +61,11 @@ marks the task done: you do, with `d`, after reviewing.
 ## Safety
 
 Task text is untrusted. `/mail-triage` turns emails into tasks, and omp runs
-without asking. The panel shows every string as plain text and passes only the
+without asking. The overlay shows every string as plain text and passes only the
 task id and your instructions to the CLI, never through a shell.
 `/vikunja-task` treats the task as a specification and lists anything asking
 for secrets, other repositories or live changes as a step left to you.
-Narrow `VIKUNJA_FILTER` to keep tasks you have not vetted out of the panel, for
+Narrow `VIKUNJA_FILTER` to keep tasks you have not vetted out of the overlay, for
 example `done = false && labels in 4` where 4 is the id of an `omp` label
 (Vikunja filters labels by id, not title).
 
@@ -78,7 +77,7 @@ notification.
 
 ```sh
 mise run check   # lint + test
-mise run look    # render the bar widget, list QML errors
+mise run toggle  # open or close the overlay, as the keybinding does
 mise run reload  # force the shell to reload plugins
 ```
 

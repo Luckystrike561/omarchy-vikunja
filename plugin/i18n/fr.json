@@ -1,12 +1,11 @@
 {
   "title": "Vikunja",
-  "tooltip": "Tâches Vikunja",
   "status.loading": "Chargement des tâches…",
   "status.count": { "one": "%1 tâche ouverte", "other": "%1 tâches ouvertes" },
   "empty.none": "Aucune tâche ouverte",
   "empty.filtered": "Aucune tâche ne correspond au filtre",
   "input.instructions": "#%1 consignes",
-  "hints.browse": "⏎ lancer avec omp · i lancer avec consignes · d terminée · o ouvrir · / filtrer · r actualiser",
+  "hints.browse": "⏎ lancer avec omp · i lancer avec consignes · d terminée · o ouvrir · / filtrer · r actualiser · échap fermer",
   "hints.filter": "⏎ garder le filtre · échap effacer · ↑↓ choisir",
   "hints.instructions": "⏎ lancer avec ces consignes · échap annuler"
 }
