@@ -26,6 +26,9 @@ Item {
   readonly property int maxInstructionsChars: 2000
   readonly property int maxDescriptionChars: 20000
   readonly property int maxComments: 50
+  // Vikunja's scale: 1 low, 2 medium, 3 high, 4 urgent, 5 do now.
+  readonly property int maxPriority: 5
+  readonly property int urgentPriority: 4
   readonly property int maxCommentChars: 4000
   // Share of the focused monitor the card may cover. The list takes whatever
   // height the header and hints leave inside that share.
@@ -271,6 +274,7 @@ Item {
       project: boundedText(raw.project, maxNameChars),
       repo: boundedText(raw.repo, maxNameChars),
       due: due && !isNaN(due.getTime()) ? due : null,
+      priority: Math.max(0, Math.min(maxPriority, Math.floor(Number(raw.priority) || 0))),
       labels: Array.isArray(raw.labels)
         ? raw.labels.slice(0, maxLabels).map(function(label) { return boundedText(label, maxNameChars) })
         : [],
@@ -289,7 +293,6 @@ Item {
     task.description = boundedText(raw.description, maxDescriptionChars)
     task.createdBy = boundedText(raw.created_by, maxNameChars)
     task.created = validDate(raw.created)
-    task.priority = Math.max(0, Math.floor(Number(raw.priority) || 0))
     task.comments = Array.isArray(raw.comments)
       ? raw.comments.slice(-maxComments).map(function(comment) {
           return {
@@ -675,6 +678,17 @@ Item {
             }
 
             PlainText {
+              id: priorityText
+              anchors.left: idText.right
+              anchors.verticalCenter: parent.verticalCenter
+              width: Style.space(28)
+              font.bold: row.modelData.priority >= root.urgentPriority
+              color: row.modelData.priority >= root.urgentPriority ? Commons.Color.urgent
+                : (row.selected ? Commons.Color.menu.selectedText : Commons.Color.muted)
+              text: row.modelData.priority > 0 ? "P" + row.modelData.priority : ""
+            }
+
+            PlainText {
               id: dueText
               anchors.right: parent.right
               anchors.rightMargin: Style.spacing.controlPaddingX
@@ -696,7 +710,7 @@ Item {
             }
 
             PlainText {
-              anchors.left: idText.right
+              anchors.left: priorityText.right
               anchors.right: targetText.left
               anchors.rightMargin: Style.spacing.lg
               anchors.verticalCenter: parent.verticalCenter

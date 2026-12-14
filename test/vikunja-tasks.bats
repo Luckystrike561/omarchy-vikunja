@@ -41,6 +41,17 @@ vikunja_tasks() {
   [ "$(jq -r '.[1].url' <<<"$output")" = "https://vikunja.test/tasks/3" ]
 }
 
+@test "list puts a higher priority first among tasks due the same day, whatever the hour" {
+  page=$BATS_TEST_TMPDIR/fixtures
+  mkdir -p "$page"
+  cp "$FIXTURES"/*.json "$page"
+  jq '.items += [{"id": 11, "title": "Urgent", "project_id": 1, "due_date": "2027-01-10T19:00:00+01:00", "priority": 4, "labels": null}]' \
+    "$FIXTURES/tasks-page-2.json" >"$page/tasks-page-2.json"
+  FIXTURES=$page run vikunja_tasks list
+  [ "$status" -eq 0 ]
+  [ "$(jq -c 'map(.id)' <<<"$output")" = '[7,11,3,5,9]' ]
+}
+
 @test "list drops Vikunja's zero due date and bounds titles" {
   run vikunja_tasks list
   [ "$status" -eq 0 ]

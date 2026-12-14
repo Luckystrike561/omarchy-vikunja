@@ -24,6 +24,8 @@ readonly SCRATCH_WORKSPACE_LABEL=vikunja
 
 # A task goes to the first repo named by one of its repo:<name> labels, else to
 # the repo named like its Vikunja project, else to the scratch directory.
+# Tasks sort by due day, then priority, then due time: the hour Vikunja stores
+# with a date must not outrank an urgent task due the same day.
 # shellcheck disable=SC2016 # jq variables, not shell ones
 readonly TASK_JQ='
 def due: (.due_date // "") as $d | if $d == "" or ($d | startswith("0001-")) then null else $d end;
@@ -44,7 +46,7 @@ def card:
       labels: [(.labels // [])[].title],
       url: "\($url)/tasks/\(.id)"
     };
-map(card) | sort_by([.due == null, .due, -.priority, .id])
+map(card) | sort_by([.due == null, .due[0:10], -.priority, .due, .id])
 '
 
 # The overlay renders these fields as Markdown. Escaping < leaves no raw HTML,
