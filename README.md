@@ -78,7 +78,7 @@ notification.
 ```sh
 mise run check   # lint + test
 mise run toggle  # open or close the overlay, as the keybinding does
-mise run reload  # force the shell to reload plugins
+mise run reload  # restart the shell to load QML edits
 ```
 
 The tests run `bin/vikunja-tasks` against stubbed `curl`, `herdr`,

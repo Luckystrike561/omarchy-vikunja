@@ -13,8 +13,9 @@
 ## Commands
 
 `mise run check` before every commit: shellcheck, shfmt, `omarchy plugin validate`
-and the bats suite. `mise run toggle` opens the overlay. After `mise run install`,
-saving a file under `plugin/` reloads it in the running shell.
+and the bats suite. `mise run toggle` opens the overlay. The shell caches the
+overlay's compiled QML: neither saving nor `reloadPlugins` picks up an edit
+under `plugin/`, so run `mise run reload` (a shell restart) before looking.
 
 ## Invariants
 

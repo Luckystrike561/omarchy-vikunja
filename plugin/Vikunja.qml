@@ -25,8 +25,12 @@ Item {
   readonly property int maxUrlChars: 500
   readonly property int maxErrorChars: 300
   readonly property int maxInstructionsChars: 2000
-  readonly property int maxVisibleRows: 12
-  readonly property int maxPreviewLines: 6
+  readonly property int maxPreviewLines: 10
+  // Share of the focused monitor the card may cover. The list takes whatever
+  // height the header, preview and hints leave inside that share.
+  readonly property real widthFraction: 0.5
+  readonly property real heightFraction: 0.7
+  readonly property int minCardWidth: Style.space(560)
 
   property bool opened: false
   property var tasks: []
@@ -46,6 +50,7 @@ Item {
   readonly property bool editing: inputMode !== "browse"
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
   readonly property int rowHeight: Style.spacing.popupRowHeight
+  readonly property int visibleRows: Math.max(1, Math.floor(taskList.height / rowHeight))
 
   onFilterTextChanged: selectedIndex = 0
 
@@ -268,9 +273,15 @@ Item {
 
     BorderSurface {
       id: card
-      width: Math.min(Style.space(760), window.width - Style.gapsOut * 2)
-      height: Math.min(column.implicitHeight + card.contentTopInset + card.contentBottomInset,
-                       window.height - Style.gapsOut * 2)
+      readonly property real maxHeight: Math.min(window.height * root.heightFraction, window.height - Style.gapsOut * 2)
+      // Every row of the column but the list, which fills what is left.
+      readonly property real chromeHeight: [titleRow, inputRow, emptyLine, errorLine, previewLine, hintLine]
+        .filter(function(item) { return item.visible })
+        .reduce(function(sum, item) { return sum + item.height + column.spacing }, 0)
+      readonly property real listBudget: maxHeight - contentTopInset - contentBottomInset - chromeHeight
+
+      width: Math.min(window.width - Style.gapsOut * 2, Math.max(root.minCardWidth, window.width * root.widthFraction))
+      height: Math.min(column.implicitHeight + card.contentTopInset + card.contentBottomInset, maxHeight)
       anchors.centerIn: parent
       radius: Style.cornerRadius
       color: Commons.Color.menu.background
@@ -290,8 +301,8 @@ Item {
           if (event.key === Qt.Key_Escape) root.stepBack()
           else if (event.key === Qt.Key_Down || key === "j") root.moveSelection(1)
           else if (event.key === Qt.Key_Up || key === "k") root.moveSelection(-1)
-          else if (event.key === Qt.Key_PageDown) root.moveSelection(root.maxVisibleRows)
-          else if (event.key === Qt.Key_PageUp) root.moveSelection(-root.maxVisibleRows)
+          else if (event.key === Qt.Key_PageDown) root.moveSelection(root.visibleRows)
+          else if (event.key === Qt.Key_PageUp) root.moveSelection(-root.visibleRows)
           else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.dispatchSelected("")
           else if (key === "/") root.beginInput("filter")
           else if (key === "i") root.beginInput("instructions")
@@ -314,6 +325,7 @@ Item {
         spacing: Style.spacing.lg
 
         Item {
+          id: titleRow
           width: parent.width
           implicitHeight: titleText.implicitHeight
 
@@ -334,6 +346,7 @@ Item {
         }
 
         Rectangle {
+          id: inputRow
           visible: root.editing || root.filterText !== ""
           width: parent.width
           height: visible ? Style.spacing.controlHeight : 0
@@ -380,10 +393,11 @@ Item {
         ListView {
           id: taskList
           width: parent.width
-          height: Math.min(count, root.maxVisibleRows) * root.rowHeight
+          height: Math.min(count * root.rowHeight,
+                           Math.max(1, Math.floor(card.listBudget / root.rowHeight)) * root.rowHeight)
           visible: count > 0
           clip: true
-          interactive: count > root.maxVisibleRows
+          interactive: count * root.rowHeight > height
           boundsBehavior: Flickable.StopAtBounds
           model: root.visibleTasks
           currentIndex: root.selectedIndex
@@ -425,7 +439,7 @@ Item {
               anchors.right: dueText.left
               anchors.rightMargin: dueText.text !== "" ? Style.spacing.lg : 0
               anchors.verticalCenter: parent.verticalCenter
-              width: Math.min(implicitWidth, Style.space(140))
+              width: Math.min(implicitWidth, Style.space(220))
               color: row.modelData.repo !== "" ? Commons.Color.accent
                 : (row.selected ? Commons.Color.menu.selectedText : Commons.Color.muted)
               text: row.modelData.repo !== "" ? row.modelData.repo : row.modelData.project
@@ -453,6 +467,7 @@ Item {
         }
 
         PlainText {
+          id: emptyLine
           visible: taskList.count === 0 && root.loadError === ""
           width: parent.width
           color: Commons.Color.muted
@@ -460,6 +475,7 @@ Item {
         }
 
         PlainText {
+          id: errorLine
           visible: root.loadError !== ""
           width: parent.width
           wrapMode: Text.Wrap
@@ -468,6 +484,7 @@ Item {
         }
 
         PlainText {
+          id: previewLine
           visible: text !== ""
           width: parent.width
           wrapMode: Text.Wrap
@@ -477,6 +494,7 @@ Item {
         }
 
         PlainText {
+          id: hintLine
           width: parent.width
           wrapMode: Text.Wrap
           color: Commons.Color.muted

@@ -31,8 +31,8 @@ description = "Open or close the overlay, as the keybinding does"
 run = "omarchy-shell shell toggle $PLUGIN_ID"
 
 [tasks.reload]
-description = "Force the running shell to reload every plugin"
-run = "omarchy-shell shell reloadPlugins"
+description = "Restart the shell, the only way it drops the overlay's compiled QML"
+run = "omarchy restart shell"
 
 [tasks.check]
 description = "Everything CI would run"
