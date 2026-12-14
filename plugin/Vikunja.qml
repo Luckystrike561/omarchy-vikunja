@@ -282,7 +282,10 @@ Item {
 
       width: Math.min(window.width - Style.gapsOut * 2, Math.max(root.minCardWidth, window.width * root.widthFraction))
       height: Math.min(column.implicitHeight + card.contentTopInset + card.contentBottomInset, maxHeight)
-      anchors.centerIn: parent
+      // Pinned by its top edge where the tallest card would sit, so a shorter
+      // list or filter grows and shrinks the card downward without moving it.
+      anchors.horizontalCenter: parent.horizontalCenter
+      y: Math.round((window.height - maxHeight) / 2)
       radius: Style.cornerRadius
       color: Commons.Color.menu.background
       borderSpec: Border.surfaceSpec("menu", "border", Commons.Color.menu.border, Math.max(1, Style.space(2)))
@@ -483,10 +486,19 @@ Item {
           text: root.loadError
         }
 
+        FontMetrics {
+          id: previewMetrics
+          font: previewLine.font
+        }
+
+        // A fixed height, so moving between tasks with longer or shorter
+        // descriptions never resizes the card.
         PlainText {
           id: previewLine
-          visible: text !== ""
+          visible: taskList.count > 0
           width: parent.width
+          height: Math.ceil(previewMetrics.lineSpacing * root.maxPreviewLines)
+          clip: true
           wrapMode: Text.Wrap
           maximumLineCount: root.maxPreviewLines
           color: Commons.Color.muted
