@@ -11,7 +11,9 @@
   "detail.due": "échéance %1",
   "detail.priority": "priorité %1",
   "detail.createdBy": "créée par %1 le %2",
-  "hints.browse": "⏎ détails · a lancer avec omp · i lancer avec consignes · d terminée · o ouvrir · / filtrer · r actualiser · échap fermer",
+  "tabs.all": "Tout",
+  "tabs.label": "%1 %2 %3",
+  "hints.browse": "⏎ détails · a lancer avec omp · i lancer avec consignes · d terminée · o ouvrir · tab ou 1-9 projet · / filtrer · r actualiser · échap fermer",
   "hints.detail": "a lancer avec omp · i lancer avec consignes · d terminée · o ouvrir · j k défiler · échap retour",
   "hints.filter": "⏎ garder le filtre · échap effacer · ↑↓ choisir",
   "hints.instructions": "⏎ lancer avec ces consignes · échap annuler"

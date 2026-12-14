@@ -41,7 +41,8 @@ In the list:
 | `i` | Run it with extra instructions for omp |
 | `d` | Mark it done |
 | `o` | Open it in the browser |
-| `/` | Filter by title, project, repo or label |
+| `Tab` `Shift+Tab`, `1`-`9`, click | Switch project tab (`1` is every project) |
+| `/` | Filter by title, project, repo or label, inside the tab |
 | `r` | Refresh |
 | `Esc` | Clear the filter, then close |
 

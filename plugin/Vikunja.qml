@@ -41,6 +41,8 @@ Item {
   property string loadError: ""
   property string filterText: ""
   property int selectedIndex: 0
+  // Project title of the active tab, "" for every project.
+  property string activeProject: ""
   // "browse" reads single keys as commands. "filter" and "instructions" type
   // into the line above the list.
   property string inputMode: "browse"
@@ -56,7 +58,9 @@ Item {
   property string detailOutput: ""
   property string detailErrors: ""
 
-  readonly property var visibleTasks: matchingTasks(tasks, filterText)
+  readonly property var projectTabs: tabsOf(tasks)
+  readonly property int activeTabIndex: Math.max(0, projectTabs.findIndex(function(tab) { return tab.project === activeProject }))
+  readonly property var visibleTasks: matchingTasks(tasksIn(tasks, activeProject), filterText)
   readonly property var selectedTask: visibleTasks.length > 0 ? visibleTasks[Math.min(selectedIndex, visibleTasks.length - 1)] : null
   // The task the action keys act on: the one open in the detail view, else the
   // selected row.
@@ -67,6 +71,30 @@ Item {
   readonly property int visibleRows: Math.max(1, Math.floor(taskList.height / rowHeight))
 
   onFilterTextChanged: selectedIndex = 0
+  onActiveProjectChanged: {
+    selectedIndex = 0
+    if (stateFile.ready) stateFile.setText(JSON.stringify({ activeProject: activeProject }) + "\n")
+  }
+
+  // The shell unloads the overlay when it hides, so the active tab lives on disk.
+  FileView {
+    id: stateFile
+    property bool ready: false
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/" + root.pluginId + ".json"
+    blockLoading: true
+    printErrors: false
+    onLoaded: {
+      var saved
+      try {
+        saved = JSON.parse(text())
+      } catch (error) {
+        saved = null
+      }
+      root.activeProject = saved && typeof saved.activeProject === "string" ? root.boundedText(saved.activeProject, root.maxNameChars) : ""
+      ready = true
+    }
+    onLoadFailed: ready = true
+  }
 
   Commons.Translations {
     id: strings
@@ -164,6 +192,9 @@ Item {
     else if (event.key === Qt.Key_PageDown) root.moveSelection(root.visibleRows)
     else if (event.key === Qt.Key_PageUp) root.moveSelection(-root.visibleRows)
     else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.openDetail()
+    else if (event.key === Qt.Key_Tab) root.cycleTab(1)
+    else if (event.key === Qt.Key_Backtab) root.cycleTab(-1)
+    else if (key >= "1" && key <= "9") root.selectTab(Number(key) - 1)
     else if (key === "a") root.dispatchSelected("")
     else if (key === "/") root.beginInput("filter")
     else if (key === "i") root.beginInput("instructions")
@@ -194,6 +225,29 @@ Item {
     root.listOutput = ""
     root.listErrors = ""
     listProcess.running = true
+  }
+
+  // An "all projects" tab, then one per project with open tasks, by title.
+  function tabsOf(all) {
+    var counts = ({})
+    all.forEach(function(task) { counts[task.project] = (counts[task.project] || 0) + 1 })
+    var projects = Object.keys(counts).sort(function(a, b) { return a.localeCompare(b) })
+    return [{ project: "", count: all.length }].concat(projects.map(function(project) {
+      return { project: project, count: counts[project] }
+    }))
+  }
+
+  function tasksIn(all, project) {
+    return project === "" ? all : all.filter(function(task) { return task.project === project })
+  }
+
+  function selectTab(index) {
+    if (index < 0 || index >= projectTabs.length) return
+    root.activeProject = projectTabs[index].project
+  }
+
+  function cycleTab(delta) {
+    selectTab((activeTabIndex + delta + projectTabs.length) % projectTabs.length)
   }
 
   function matchingTasks(all, query) {
@@ -274,6 +328,7 @@ Item {
     }
     root.loadError = ""
     root.tasks = parsed.slice(0, maxTasks).map(sanitizedTask).filter(function(task) { return task !== null })
+    if (!root.tasks.some(function(task) { return task.project === root.activeProject })) root.activeProject = ""
     moveSelection(0)
   }
 
@@ -443,7 +498,7 @@ Item {
       id: card
       readonly property real maxHeight: Math.min(window.height * root.heightFraction, window.height - Style.gapsOut * 2)
       // Every row of the column but the list, which fills what is left.
-      readonly property real chromeHeight: [titleRow, inputRow, emptyLine, errorLine, previewLine, hintLine]
+      readonly property real chromeHeight: [titleRow, tabRow, inputRow, emptyLine, errorLine, previewLine, hintLine]
         .filter(function(item) { return item.visible })
         .reduce(function(sum, item) { return sum + item.height + column.spacing }, 0)
       readonly property real listBudget: maxHeight - contentTopInset - contentBottomInset - chromeHeight
@@ -500,6 +555,46 @@ Item {
             anchors.baseline: titleText.baseline
             color: Commons.Color.muted
             text: root.statusText
+          }
+        }
+
+        Flow {
+          id: tabRow
+          visible: root.view === "list" && root.projectTabs.length > 2
+          width: parent.width
+          spacing: Style.spacing.sm
+
+          Repeater {
+            model: root.projectTabs
+
+            Rectangle {
+              id: tab
+              required property var modelData
+              required property int index
+              readonly property bool active: tab.index === root.activeTabIndex
+              width: tabText.implicitWidth + Style.spacing.controlPaddingX * 2
+              height: Style.spacing.controlHeight
+              radius: Style.cornerRadius
+              color: tab.active ? Commons.Color.menu.selectedBackground : Style.hoverFill
+
+              PlainText {
+                id: tabText
+                anchors.centerIn: parent
+                color: tab.active ? Commons.Color.accent : Commons.Color.menu.text
+                font.bold: tab.active
+                text: strings.t("tabs.label")
+                  .arg(tab.index < 9 ? String(tab.index + 1) : "")
+                  .arg(tab.modelData.project === "" ? strings.t("tabs.all") : tab.modelData.project)
+                  .arg(Commons.I18n.formatNumber(tab.modelData.count))
+                  .trim()
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.selectTab(tab.index)
+              }
+            }
           }
         }
 

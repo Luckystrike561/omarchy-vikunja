@@ -11,7 +11,9 @@
   "detail.due": "due %1",
   "detail.priority": "priority %1",
   "detail.createdBy": "created by %1 on %2",
-  "hints.browse": "⏎ details · a run with omp · i run with instructions · d done · o open · / filter · r refresh · esc close",
+  "tabs.all": "All",
+  "tabs.label": "%1 %2 %3",
+  "hints.browse": "⏎ details · a run with omp · i run with instructions · d done · o open · tab or 1-9 project · / filter · r refresh · esc close",
   "hints.detail": "a run with omp · i run with instructions · d done · o open · j k scroll · esc back",
   "hints.filter": "⏎ keep filter · esc clear · ↑↓ select",
   "hints.instructions": "⏎ run with these instructions · esc cancel"
