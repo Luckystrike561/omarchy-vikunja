@@ -11,7 +11,6 @@ readonly LOG_FILE=${XDG_STATE_HOME:-$HOME/.local/state}/vikunja-tasks/dispatch.l
 readonly CONFIG_KEYS=(VIKUNJA_URL VIKUNJA_TOKEN_COMMAND VIKUNJA_REPO_ROOTS VIKUNJA_FILTER VIKUNJA_SCRATCH_DIR)
 readonly HTTP_TIMEOUT_SECONDS=15
 readonly MAX_TITLE_CHARS=200
-readonly MAX_PREVIEW_CHARS=1200
 readonly MAX_DESCRIPTION_CHARS=20000
 readonly MAX_COMMENTS=50
 readonly MAX_COMMENT_CHARS=4000
@@ -43,7 +42,6 @@ def card:
       due: due,
       priority: (.priority // 0),
       labels: [(.labels // [])[].title],
-      preview: ((.description // "")[0:$max_preview]),
       url: "\($url)/tasks/\(.id)"
     };
 map(card) | sort_by([.due == null, .due, -.priority, .id])
@@ -169,7 +167,7 @@ shape_tasks() {
   local repos=$1 projects=$2
   jq --argjson repos "$repos" --argjson projects "$projects" --arg url "$VIKUNJA_URL" \
     --arg repo_prefix "$REPO_LABEL_PREFIX" --argjson max_title "$MAX_TITLE_CHARS" \
-    --argjson max_preview "$MAX_PREVIEW_CHARS" "$TASK_JQ"
+    "$TASK_JQ"
 }
 
 list_tasks() {

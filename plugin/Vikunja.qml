@@ -21,16 +21,14 @@ Item {
   readonly property int maxTitleChars: 200
   readonly property int maxNameChars: 100
   readonly property int maxLabels: 10
-  readonly property int maxPreviewChars: 1200
   readonly property int maxUrlChars: 500
   readonly property int maxErrorChars: 300
   readonly property int maxInstructionsChars: 2000
-  readonly property int maxPreviewLines: 10
   readonly property int maxDescriptionChars: 20000
   readonly property int maxComments: 50
   readonly property int maxCommentChars: 4000
   // Share of the focused monitor the card may cover. The list takes whatever
-  // height the header, preview and hints leave inside that share.
+  // height the header and hints leave inside that share.
   readonly property real widthFraction: 0.5
   readonly property real heightFraction: 0.7
   readonly property int minCardWidth: Style.space(560)
@@ -206,7 +204,7 @@ Item {
   }
 
   function detailKey(event, key) {
-    var line = Math.round(previewMetrics.lineSpacing * 3)
+    var line = Math.round(bodyMetrics.lineSpacing * 3)
     if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Left || key === "h") root.closeDetail()
     else if (event.key === Qt.Key_Down || key === "j") root.scrollDetail(line)
     else if (event.key === Qt.Key_Up || key === "k") root.scrollDetail(-line)
@@ -276,7 +274,6 @@ Item {
       labels: Array.isArray(raw.labels)
         ? raw.labels.slice(0, maxLabels).map(function(label) { return boundedText(label, maxNameChars) })
         : [],
-      preview: boundedText(raw.preview, maxPreviewChars).trim(),
       url: boundedText(raw.url, maxUrlChars)
     }
   }
@@ -498,7 +495,7 @@ Item {
       id: card
       readonly property real maxHeight: Math.min(window.height * root.heightFraction, window.height - Style.gapsOut * 2)
       // Every row of the column but the list, which fills what is left.
-      readonly property real chromeHeight: [titleRow, tabRow, inputRow, emptyLine, errorLine, previewLine, hintLine]
+      readonly property real chromeHeight: [titleRow, tabRow, inputRow, emptyLine, errorLine, hintLine]
         .filter(function(item) { return item.visible })
         .reduce(function(sum, item) { return sum + item.height + column.spacing }, 0)
       readonly property real listBudget: maxHeight - contentTopInset - contentBottomInset - chromeHeight
@@ -829,22 +826,9 @@ Item {
         }
 
         FontMetrics {
-          id: previewMetrics
-          font: previewLine.font
-        }
-
-        // A fixed height, so moving between tasks with longer or shorter
-        // descriptions never resizes the card.
-        PlainText {
-          id: previewLine
-          visible: root.view === "list" && taskList.count > 0
-          width: parent.width
-          height: Math.ceil(previewMetrics.lineSpacing * root.maxPreviewLines)
-          clip: true
-          wrapMode: Text.Wrap
-          maximumLineCount: root.maxPreviewLines
-          color: Commons.Color.muted
-          text: root.selectedTask ? root.selectedTask.preview : ""
+          id: bodyMetrics
+          font.family: Style.font.menuFamily
+          font.pixelSize: Style.font.body
         }
 
         PlainText {
