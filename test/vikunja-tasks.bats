@@ -123,6 +123,28 @@ vikunja_tasks() {
   [ ! -s "$STUB_LOG" ]
 }
 
+@test "show returns the card, the description and the comments, oldest first" {
+  run vikunja_tasks show 3
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '.repo' <<<"$output")" = curie ]
+  [ "$(jq -c '[.comments[].author]' <<<"$output")" = '["luc","omp"]' ]
+  [ "$(jq -r '.comments[1].comment' <<<"$output")" = 'Draft PR opened' ]
+}
+
+@test "show leaves no HTML or image syntax for the Markdown renderer" {
+  run vikunja_tasks show 3
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '.description' <<<"$output")" = 'Users &lt;b>cannot&lt;/b> log in' ]
+  [ "$(jq -r '.comments[0].comment' <<<"$output")" = 'Repro: [shot](https://tracker.invalid/pixel.png) then &lt;img src=x>' ]
+}
+
+@test "show of a task without comments has an empty comment list" {
+  run vikunja_tasks show 5
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '.comments' <<<"$output")" = '[]' ]
+  [ "$(jq -r '.description' <<<"$output")" = '' ]
+}
+
 @test "done marks the task done with a merge patch" {
   run vikunja_tasks 'done' 3
   [ "$status" -eq 0 ]

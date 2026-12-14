@@ -31,16 +31,22 @@ the config.
 
 ## Keys
 
+In the list:
+
 | Key | Does |
 |---|---|
 | `j` `k` `↑` `↓` | Move |
-| `Enter`, double click | Run the task with omp |
+| `Enter`, double click | Show the task: description, labels, due date, comments |
+| `a` | Run the task with omp |
 | `i` | Run it with extra instructions for omp |
 | `d` | Mark it done |
 | `o` | Open it in the browser |
 | `/` | Filter by title, project, repo or label |
 | `r` | Refresh |
 | `Esc` | Clear the filter, then close |
+
+In a task, `a`, `i`, `d` and `o` act on it, `j` `k` `Space` `Page Up/Down`
+scroll, and `Esc`, `Backspace` or `h` go back to the list.
 
 ## Where a task runs
 

@@ -28,6 +28,11 @@ done
 case $method:$path in
   GET:/api/v2/projects) cat "$FIXTURES/projects.json" ;;
   GET:/api/v2/tasks) cat "$FIXTURES/tasks-page-$page.json" ;;
+  GET:/api/v2/tasks/*/comments)
+    id=${path%/comments}
+    comments=$FIXTURES/comments-${id##*/}.json
+    if [[ -r $comments ]]; then cat "$comments"; else echo '{"items":[],"total_pages":0}'; fi
+    ;;
   GET:/api/v2/tasks/*) jq -s --argjson id "${path##*/}" 'first(.[].items[] | select(.id == $id))' "$FIXTURES"/tasks-page-*.json ;;
   PATCH:/api/v2/tasks/*) echo '{}' ;;
   *)

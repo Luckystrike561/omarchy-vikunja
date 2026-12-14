@@ -26,6 +26,9 @@ Item {
   readonly property int maxErrorChars: 300
   readonly property int maxInstructionsChars: 2000
   readonly property int maxPreviewLines: 10
+  readonly property int maxDescriptionChars: 20000
+  readonly property int maxComments: 50
+  readonly property int maxCommentChars: 4000
   // Share of the focused monitor the card may cover. The list takes whatever
   // height the header, preview and hints leave inside that share.
   readonly property real widthFraction: 0.5
@@ -44,9 +47,20 @@ Item {
   property string listOutput: ""
   property string listErrors: ""
   property string completeErrors: ""
+  // "list" or "detail", the task Enter opened.
+  property string view: "list"
+  property int detailId: 0
+  property int detailRunningId: 0
+  property var detail: null
+  property string detailError: ""
+  property string detailOutput: ""
+  property string detailErrors: ""
 
   readonly property var visibleTasks: matchingTasks(tasks, filterText)
   readonly property var selectedTask: visibleTasks.length > 0 ? visibleTasks[Math.min(selectedIndex, visibleTasks.length - 1)] : null
+  // The task the action keys act on: the one open in the detail view, else the
+  // selected row.
+  readonly property var currentTask: view === "detail" && detail !== null ? detail : selectedTask
   readonly property bool editing: inputMode !== "browse"
   readonly property var formatLocale: Qt.locale(Commons.I18n.formatLocale)
   readonly property int rowHeight: Style.spacing.popupRowHeight
@@ -62,6 +76,7 @@ Item {
   // Called by the shell on every summon.
   function open(payloadJson) {
     root.opened = true
+    root.view = "list"
     leaveInput()
     refresh()
   }
@@ -78,8 +93,100 @@ Item {
   }
 
   function stepBack() {
-    if (root.filterText !== "") clearFilter()
+    if (root.view === "detail") closeDetail()
+    else if (root.filterText !== "") clearFilter()
     else dismiss()
+  }
+
+  function openDetail() {
+    var task = selectedTask
+    if (!task) return
+    root.view = "detail"
+    root.detail = null
+    root.detailError = ""
+    root.detailId = task.id
+    detailFlick.contentY = 0
+    startDetail()
+  }
+
+  function closeDetail() {
+    root.view = "list"
+    root.detailError = ""
+  }
+
+  // One show runs at a time. A task opened while another loads is fetched once
+  // that run exits.
+  function startDetail() {
+    if (detailProcess.running) return
+    root.detailRunningId = root.detailId
+    root.detailOutput = ""
+    root.detailErrors = ""
+    detailProcess.command = [cli, "show", String(root.detailId)]
+    detailProcess.running = true
+  }
+
+  function applyDetail(exitCode) {
+    if (root.detailRunningId !== root.detailId) {
+      startDetail()
+      return
+    }
+    if (exitCode !== 0) {
+      root.detailError = lastLine(root.detailErrors) || ("vikunja-tasks show exited with " + exitCode)
+      return
+    }
+    var parsed
+    try {
+      parsed = JSON.parse(root.detailOutput)
+    } catch (error) {
+      parsed = null
+    }
+    var task = sanitizedDetail(parsed)
+    if (!task) {
+      root.detailError = "vikunja-tasks show printed no task"
+      return
+    }
+    root.detail = task
+  }
+
+  function scrollDetail(delta) {
+    var bottom = Math.max(0, detailFlick.contentHeight - detailFlick.height)
+    detailFlick.contentY = Math.max(0, Math.min(bottom, detailFlick.contentY + delta))
+  }
+
+  function openLink(link) {
+    if (/^(https?|mailto):/i.test(link)) Qt.openUrlExternally(link)
+  }
+
+  function listKey(event, key) {
+    if (event.key === Qt.Key_Escape) root.stepBack()
+    else if (event.key === Qt.Key_Down || key === "j") root.moveSelection(1)
+    else if (event.key === Qt.Key_Up || key === "k") root.moveSelection(-1)
+    else if (event.key === Qt.Key_PageDown) root.moveSelection(root.visibleRows)
+    else if (event.key === Qt.Key_PageUp) root.moveSelection(-root.visibleRows)
+    else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.openDetail()
+    else if (key === "a") root.dispatchSelected("")
+    else if (key === "/") root.beginInput("filter")
+    else if (key === "i") root.beginInput("instructions")
+    else if (key === "d") root.completeSelected()
+    else if (key === "o") root.openSelected()
+    else if (key === "r") root.refresh()
+    else return false
+    return true
+  }
+
+  function detailKey(event, key) {
+    var line = Math.round(previewMetrics.lineSpacing * 3)
+    if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace || event.key === Qt.Key_Left || key === "h") root.closeDetail()
+    else if (event.key === Qt.Key_Down || key === "j") root.scrollDetail(line)
+    else if (event.key === Qt.Key_Up || key === "k") root.scrollDetail(-line)
+    else if (event.key === Qt.Key_PageDown || event.key === Qt.Key_Space) root.scrollDetail(detailFlick.height - line)
+    else if (event.key === Qt.Key_PageUp) root.scrollDetail(line - detailFlick.height)
+    else if (key === "a") root.dispatchSelected("")
+    else if (key === "i") root.beginInput("instructions")
+    else if (key === "d") root.completeSelected()
+    else if (key === "o") root.openSelected()
+    else return false
+    return true
   }
 
   function refresh() {
@@ -120,6 +227,30 @@ Item {
     }
   }
 
+  function validDate(value) {
+    var date = value ? new Date(value) : null
+    return date && !isNaN(date.getTime()) ? date : null
+  }
+
+  function sanitizedDetail(raw) {
+    var task = sanitizedTask(raw)
+    if (!task) return null
+    task.description = boundedText(raw.description, maxDescriptionChars)
+    task.createdBy = boundedText(raw.created_by, maxNameChars)
+    task.created = validDate(raw.created)
+    task.priority = Math.max(0, Math.floor(Number(raw.priority) || 0))
+    task.comments = Array.isArray(raw.comments)
+      ? raw.comments.slice(-maxComments).map(function(comment) {
+          return {
+            author: boundedText(comment && comment.author, maxNameChars),
+            created: validDate(comment && comment.created),
+            text: boundedText(comment && comment.comment, maxCommentChars)
+          }
+        })
+      : []
+    return task
+  }
+
   function lastLine(output) {
     var lines = String(output || "").trim().split("\n")
     return lines[lines.length - 1].slice(0, maxErrorChars)
@@ -151,14 +282,14 @@ Item {
   }
 
   function dispatchSelected(instructions) {
-    var task = selectedTask
+    var task = currentTask
     if (!task) return
     Quickshell.execDetached([cli, "dispatch", String(task.id), boundedText(instructions, maxInstructionsChars)])
     dismiss()
   }
 
   function completeSelected() {
-    var task = selectedTask
+    var task = currentTask
     if (!task || completeProcess.running) return
     root.completeErrors = ""
     completeProcess.command = [cli, "done", String(task.id)]
@@ -166,14 +297,14 @@ Item {
   }
 
   function openSelected() {
-    var task = selectedTask
+    var task = currentTask
     if (!task || !/^https?:\/\//.test(task.url)) return
     Qt.openUrlExternally(task.url)
     dismiss()
   }
 
   function beginInput(mode) {
-    if (mode === "instructions" && !selectedTask) return
+    if (mode === "instructions" && !currentTask) return
     root.inputMode = mode
     inputLine.text = mode === "filter" ? root.filterText : ""
     Qt.callLater(function() { inputLine.forceActiveFocus() })
@@ -208,6 +339,22 @@ Item {
     return task.due !== null && task.due < new Date()
   }
 
+  function dateTimeLabel(date) {
+    return date ? date.toLocaleString(root.formatLocale, "d MMM yyyy HH:mm") : ""
+  }
+
+  readonly property string detailMeta: {
+    var task = currentTask
+    if (!task) return ""
+    var parts = ["#" + task.id, task.project]
+    if (task.repo !== "") parts.push(task.repo)
+    if (task.due) parts.push(strings.t("detail.due").arg(dueLabel(task)))
+    if (task.priority > 0) parts.push(strings.t("detail.priority").arg(task.priority))
+    if (task.labels.length > 0) parts.push(task.labels.join(", "))
+    if (task.createdBy) parts.push(strings.t("detail.createdBy").arg(task.createdBy).arg(dateTimeLabel(task.created)))
+    return parts.filter(function(part) { return part !== "" }).join("  ·  ")
+  }
+
   readonly property string statusText: listProcess.running && !loaded
     ? strings.t("status.loading")
     : strings.tn("status.count", visibleTasks.length).arg(Commons.I18n.formatNumber(visibleTasks.length))
@@ -218,7 +365,8 @@ Item {
 
   readonly property string hintText: inputMode === "instructions"
     ? strings.t("hints.instructions")
-    : (inputMode === "filter" ? strings.t("hints.filter") : strings.t("hints.browse"))
+    : (inputMode === "filter" ? strings.t("hints.filter")
+      : (view === "detail" ? strings.t("hints.detail") : strings.t("hints.browse")))
 
   Process {
     id: listProcess
@@ -241,6 +389,25 @@ Item {
   }
 
   Process {
+    id: detailProcess
+    stdout: StdioCollector {
+      id: detailStdout
+      waitForEnd: true
+      onStreamFinished: root.detailOutput = text
+    }
+    stderr: StdioCollector {
+      id: detailStderr
+      waitForEnd: true
+      onStreamFinished: root.detailErrors = text
+    }
+    onExited: function(exitCode) {
+      root.detailOutput = String(detailStdout.text || root.detailOutput)
+      root.detailErrors = String(detailStderr.text || root.detailErrors)
+      root.applyDetail(exitCode)
+    }
+  }
+
+  Process {
     id: completeProcess
     stderr: StdioCollector {
       id: completeStderr
@@ -249,6 +416,7 @@ Item {
     }
     onExited: function(exitCode) {
       if (exitCode === 0) {
+        root.closeDetail()
         root.refresh()
         return
       }
@@ -300,20 +468,7 @@ Item {
 
         Keys.onPressed: function(event) {
           if (root.editing) return
-          var key = event.text
-          if (event.key === Qt.Key_Escape) root.stepBack()
-          else if (event.key === Qt.Key_Down || key === "j") root.moveSelection(1)
-          else if (event.key === Qt.Key_Up || key === "k") root.moveSelection(-1)
-          else if (event.key === Qt.Key_PageDown) root.moveSelection(root.visibleRows)
-          else if (event.key === Qt.Key_PageUp) root.moveSelection(-root.visibleRows)
-          else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.dispatchSelected("")
-          else if (key === "/") root.beginInput("filter")
-          else if (key === "i") root.beginInput("instructions")
-          else if (key === "d") root.completeSelected()
-          else if (key === "o") root.openSelected()
-          else if (key === "r") root.refresh()
-          else return
-          event.accepted = true
+          event.accepted = root.view === "detail" ? root.detailKey(event, event.text) : root.listKey(event, event.text)
         }
       }
 
@@ -363,7 +518,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             color: Commons.Color.muted
             text: root.inputMode === "instructions"
-              ? strings.t("input.instructions").arg(root.selectedTask ? root.selectedTask.id : "")
+              ? strings.t("input.instructions").arg(root.currentTask ? root.currentTask.id : "")
               : "/"
           }
 
@@ -398,7 +553,7 @@ Item {
           width: parent.width
           height: Math.min(count * root.rowHeight,
                            Math.max(1, Math.floor(card.listBudget / root.rowHeight)) * root.rowHeight)
-          visible: count > 0
+          visible: count > 0 && root.view === "list"
           clip: true
           interactive: count * root.rowHeight > height
           boundsBehavior: Flickable.StopAtBounds
@@ -463,7 +618,99 @@ Item {
               onClicked: root.selectedIndex = row.index
               onDoubleClicked: {
                 root.selectedIndex = row.index
-                root.dispatchSelected("")
+                root.openDetail()
+              }
+            }
+          }
+        }
+
+        Flickable {
+          id: detailFlick
+          visible: root.view === "detail"
+          width: parent.width
+          height: Math.max(root.rowHeight, card.listBudget)
+          contentWidth: width
+          contentHeight: detailColumn.implicitHeight
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
+
+          Column {
+            id: detailColumn
+            width: detailFlick.width
+            spacing: Style.spacing.lg
+
+            PlainText {
+              width: parent.width
+              wrapMode: Text.Wrap
+              font.pixelSize: Style.font.title
+              font.bold: true
+              text: root.currentTask ? root.currentTask.title : ""
+            }
+
+            PlainText {
+              width: parent.width
+              wrapMode: Text.Wrap
+              color: Commons.Color.muted
+              text: root.detailMeta
+            }
+
+            PlainText {
+              visible: root.detail === null && root.detailError === ""
+              width: parent.width
+              color: Commons.Color.muted
+              text: strings.t("detail.loading")
+            }
+
+            // Markdown is safe here only because vikunja-tasks show escapes
+            // every < and image marker in the description and comments.
+            Text {
+              visible: root.detail !== null
+              width: parent.width
+              wrapMode: Text.Wrap
+              textFormat: Text.MarkdownText
+              color: Commons.Color.menu.text
+              linkColor: Commons.Color.accent
+              font.family: Style.font.menuFamily
+              font.pixelSize: Style.font.body
+              text: root.detail ? (root.detail.description || strings.t("detail.noDescription")) : ""
+              onLinkActivated: function(link) { root.openLink(link) }
+            }
+
+            PlainText {
+              visible: root.detail !== null && root.detail.comments.length > 0
+              width: parent.width
+              font.bold: true
+              text: root.detail
+                ? strings.tn("detail.comments", root.detail.comments.length).arg(Commons.I18n.formatNumber(root.detail.comments.length))
+                : ""
+            }
+
+            Repeater {
+              model: root.detail ? root.detail.comments : []
+
+              Column {
+                id: commentBlock
+                required property var modelData
+                width: detailColumn.width
+                spacing: Style.spacing.sm
+
+                PlainText {
+                  width: parent.width
+                  color: Commons.Color.muted
+                  text: commentBlock.modelData.author + "  ·  " + root.dateTimeLabel(commentBlock.modelData.created)
+                }
+
+                Text {
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                  textFormat: Text.MarkdownText
+                  color: Commons.Color.menu.text
+                  linkColor: Commons.Color.accent
+                  font.family: Style.font.menuFamily
+                  font.pixelSize: Style.font.body
+                  text: commentBlock.modelData.text
+                  onLinkActivated: function(link) { root.openLink(link) }
+                }
               }
             }
           }
@@ -471,7 +718,7 @@ Item {
 
         PlainText {
           id: emptyLine
-          visible: taskList.count === 0 && root.loadError === ""
+          visible: root.view === "list" && taskList.count === 0 && root.loadError === ""
           width: parent.width
           color: Commons.Color.muted
           text: root.emptyText
@@ -479,11 +726,11 @@ Item {
 
         PlainText {
           id: errorLine
-          visible: root.loadError !== ""
+          visible: text !== ""
           width: parent.width
           wrapMode: Text.Wrap
           color: Commons.Color.urgent
-          text: root.loadError
+          text: root.view === "detail" && root.detailError !== "" ? root.detailError : root.loadError
         }
 
         FontMetrics {
@@ -495,7 +742,7 @@ Item {
         // descriptions never resizes the card.
         PlainText {
           id: previewLine
-          visible: taskList.count > 0
+          visible: root.view === "list" && taskList.count > 0
           width: parent.width
           height: Math.ceil(previewMetrics.lineSpacing * root.maxPreviewLines)
           clip: true

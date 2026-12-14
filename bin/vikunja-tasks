@@ -12,6 +12,9 @@ readonly CONFIG_KEYS=(VIKUNJA_URL VIKUNJA_TOKEN_COMMAND VIKUNJA_REPO_ROOTS VIKUN
 readonly HTTP_TIMEOUT_SECONDS=15
 readonly MAX_TITLE_CHARS=200
 readonly MAX_PREVIEW_CHARS=1200
+readonly MAX_DESCRIPTION_CHARS=20000
+readonly MAX_COMMENTS=50
+readonly MAX_COMMENT_CHARS=4000
 readonly MAX_TAB_LABEL_CHARS=40
 readonly MAX_INSTRUCTIONS_CHARS=2000
 readonly MAX_ERROR_BODY_CHARS=500
@@ -46,11 +49,32 @@ def card:
 map(card) | sort_by([.due == null, .due, -.priority, .id])
 '
 
+# The overlay renders these fields as Markdown. Escaping < leaves no raw HTML,
+# and turning ![ into [ leaves no image syntax, so a task can never make the
+# shell load a remote resource. Images stay reachable as plain links.
+# shellcheck disable=SC2016 # jq variables, not shell ones
+readonly DETAIL_JQ='
+def safe_markdown: gsub("<"; "&lt;") | gsub("!\\["; "[");
+.[0] as $task | .[1] as $comments
+| $card + {
+    description: (($task.description // "")[0:$max_description] | safe_markdown),
+    created_by: ($task.created_by.username // ""),
+    created: ($task.created // null),
+    percent_done: ($task.percent_done // 0),
+    comments: [$comments[-$max_comments:][] | {
+      author: (.author.username // ""),
+      created: (.created // null),
+      comment: ((.comment // "")[0:$max_comment] | safe_markdown)
+    }]
+  }
+'
+
 vikunja_token=
 
 usage() {
   cat >&2 <<'EOF'
 usage: vikunja-tasks list
+       vikunja-tasks show <task-id>
        vikunja-tasks dispatch <task-id> [instructions]
        vikunja-tasks done <task-id>
 EOF
@@ -156,12 +180,31 @@ list_tasks() {
     shape_tasks "$repos" "$projects"
 }
 
-fetch_card() {
-  local id=$1 repos projects
+fetch_task() {
+  api GET "/api/v2/tasks/$1" --get --data-urlencode format=markdown
+}
+
+# The list card of the task JSON on stdin.
+card_of() {
+  local repos projects
   repos=$(index_repos)
   projects=$(api_list /api/v2/projects)
-  api GET "/api/v2/tasks/$id" --get --data-urlencode format=markdown |
-    jq --slurp . | shape_tasks "$repos" "$projects" | jq '.[0]'
+  jq --slurp . | shape_tasks "$repos" "$projects" | jq '.[0]'
+}
+
+fetch_card() {
+  fetch_task "$1" | card_of
+}
+
+# The list card of one task plus everything the overlay's detail view shows.
+show_task() {
+  local id=$1 card task comments
+  task=$(fetch_task "$id")
+  card=$(card_of <<<"$task")
+  comments=$(api_list "/api/v2/tasks/$id/comments" --data-urlencode format=markdown)
+  printf '%s\n%s\n' "$task" "$comments" |
+    jq --slurp --argjson card "$card" --argjson max_description "$MAX_DESCRIPTION_CHARS" \
+      --argjson max_comments "$MAX_COMMENTS" --argjson max_comment "$MAX_COMMENT_CHARS" "$DETAIL_JQ"
 }
 
 # Prints nothing for a repo without origin.
@@ -293,6 +336,13 @@ main() {
       load_config
       read_token
       list_tasks
+      ;;
+    show)
+      (($# == 1)) || usage
+      require_task_id "$1"
+      load_config
+      read_token
+      show_task "$1"
       ;;
     dispatch)
       (($# == 1 || $# == 2)) || usage
