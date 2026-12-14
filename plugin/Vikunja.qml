@@ -577,6 +577,12 @@ Item {
     return task.due !== null && task.due < new Date()
   }
 
+  // Vikunja's own names: its numbers grow with urgency, the opposite of the
+  // usual P1-is-highest convention, so a bare number reads backwards.
+  function priorityLabel(priority) {
+    return priority > 0 ? strings.t("priority." + priority) : ""
+  }
+
   function dateTimeLabel(date) {
     return date ? date.toLocaleString(root.formatLocale, "d MMM yyyy HH:mm") : ""
   }
@@ -587,7 +593,7 @@ Item {
     var parts = ["#" + task.id, task.project]
     if (task.repo !== "") parts.push(task.repo)
     if (task.due) parts.push(strings.t("detail.due").arg(dueLabel(task)))
-    if (task.priority > 0) parts.push(strings.t("detail.priority").arg(task.priority))
+    if (task.priority > 0) parts.push(priorityLabel(task.priority))
     if (task.labels.length > 0) parts.push(task.labels.join(", "))
     if (task.createdBy) parts.push(strings.t("detail.createdBy").arg(task.createdBy).arg(dateTimeLabel(task.created)))
     return parts.filter(function(part) { return part !== "" }).join("  ·  ")
@@ -898,11 +904,11 @@ Item {
               id: priorityText
               anchors.left: idText.right
               anchors.verticalCenter: parent.verticalCenter
-              width: Style.space(28)
+              width: Style.space(80)
               font.bold: row.modelData.priority >= root.urgentPriority
               color: row.modelData.priority >= root.urgentPriority ? Commons.Color.urgent
                 : (row.selected ? Commons.Color.menu.selectedText : Commons.Color.muted)
-              text: row.modelData.priority > 0 ? "P" + row.modelData.priority : ""
+              text: root.priorityLabel(row.modelData.priority)
             }
 
             PlainText {
