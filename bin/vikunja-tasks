@@ -386,17 +386,27 @@ list_workspaces() {
     done | jq --slurp .
 }
 
-# The workspace labeled $1, created at $2 when herdr has none. A herdr that
-# cannot list its workspaces fails the dispatch rather than gaining a duplicate.
-ensure_workspace() {
-  local label=$1 cwd=$2 workspaces workspace
+# The id of the workspace labeled $1, or nothing. A herdr that cannot list its
+# workspaces fails the dispatch rather than gaining a duplicate.
+find_workspace() {
+  local workspaces
   workspaces=$(herdr workspace list)
-  workspace=$(jq -r --arg label "$label" \
-    'first(.result.workspaces[] | select(.label == $label) | .workspace_id) // empty' <<<"$workspaces")
-  if [[ -z $workspace ]]; then
-    workspace=$(herdr workspace create --cwd "$cwd" --label "$label" --no-focus | jq -r .result.workspace.workspace_id)
-  fi
-  printf '%s\n' "$workspace"
+  jq -r --arg label "$1" 'first(.result.workspaces[] | select(.label == $label) | .workspace_id) // empty' <<<"$workspaces"
+}
+
+# Prints the pane of a new tab labeled $3 at $2 in workspace $1.
+open_tab() {
+  herdr tab create --workspace "$1" --cwd "$2" --label "$3" --no-focus | jq -r .result.root_pane.pane_id
+}
+
+# Prints the pane of a new workspace labeled $1 at $2. herdr opens every
+# workspace with a shell tab, so that tab becomes the task's, labeled $3,
+# instead of leaving an idle one beside it.
+open_workspace() {
+  local created
+  created=$(herdr workspace create --cwd "$2" --label "$1" --no-focus)
+  herdr tab rename "$(jq -r '.result.tab.tab_id // .result.workspace.active_tab_id' <<<"$created")" "$3" >/dev/null
+  jq -r .result.root_pane.pane_id <<<"$created"
 }
 
 tab_label() {
@@ -425,7 +435,7 @@ notify() {
 # creates a fresh workspace at the repo, else the scratch directory.
 dispatch_task() {
   local id=$1 instructions=$2 chosen=$3 new_label=$4 agent=$AGENT_PREFIX$1
-  local card title repo workspace_label workspace_cwd cwd workspace pane entry
+  local card title repo workspace_label workspace_cwd cwd workspace pane entry tab
   if herdr agent get "$agent" >/dev/null 2>&1; then
     notify "Task #$id is already running" "herdr agent $agent"
     return
@@ -448,18 +458,22 @@ dispatch_task() {
     cwd=$workspace_cwd
   fi
 
+  tab=$(tab_label "$id" "$title")
+  # Looked up outside the if: a failed lookup there would read as "none" and
+  # create a duplicate workspace.
+  [[ -n $chosen || -n $new_label ]] || workspace=$(find_workspace "$workspace_label")
   if [[ -n $chosen ]]; then
-    workspace=$chosen
     workspace_label=$(jq -r .label <<<"$entry")
     [[ -n $repo ]] || cwd=$(jq -r --arg fallback "$cwd" '.cwd // $fallback' <<<"$entry")
+    pane=$(open_tab "$chosen" "$cwd" "$tab")
   elif [[ -n $new_label ]]; then
     workspace_label=$new_label
-    workspace=$(herdr workspace create --cwd "$workspace_cwd" --label "$new_label" --no-focus | jq -r .result.workspace.workspace_id)
+    pane=$(open_workspace "$new_label" "$cwd" "$tab")
+  elif [[ -n $workspace ]]; then
+    pane=$(open_tab "$workspace" "$cwd" "$tab")
   else
-    workspace=$(ensure_workspace "$workspace_label" "$workspace_cwd")
+    pane=$(open_workspace "$workspace_label" "$cwd" "$tab")
   fi
-  pane=$(herdr tab create --workspace "$workspace" --cwd "$cwd" --label "$(tab_label "$id" "$title")" --no-focus |
-    jq -r .result.root_pane.pane_id)
   herdr agent start "$agent" --kind omp --pane "$pane" >/dev/null
   herdr agent prompt "$agent" "$(prompt_text "$id" "$instructions")" >/dev/null
   notify "Task #$id dispatched to $workspace_label" "$title"

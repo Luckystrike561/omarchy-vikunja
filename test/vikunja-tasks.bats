@@ -92,7 +92,7 @@ vikunja_tasks() {
   run vikunja_tasks dispatch 7
   [ "$status" -eq 0 ]
   grep -q "lazyworktree cwd=$BATS_TEST_TMPDIR/Work/keyboard create --from-branch trunk " "$STUB_LOG"
-  grep -qx "herdr workspace create --cwd $BATS_TEST_TMPDIR/Work/keyboard --label keyboard --no-focus" "$STUB_LOG"
+  grep -qx "herdr workspace create --cwd $STUB_WORKTREES/vikunja-7 --label keyboard --no-focus" "$STUB_LOG"
   grep -qx 'herdr agent prompt vikunja-7 /vikunja-task 7' "$STUB_LOG"
 }
 
@@ -101,13 +101,20 @@ vikunja_tasks() {
   [ "$status" -eq 0 ]
   run ! grep -q lazyworktree "$STUB_LOG"
   grep -qx "herdr workspace create --cwd $VIKUNJA_SCRATCH_DIR --label Personal --no-focus" "$STUB_LOG"
-  grep -qx "herdr tab create --workspace w-new --cwd $VIKUNJA_SCRATCH_DIR --label #5 Plan holiday --no-focus" "$STUB_LOG"
+}
+
+@test "a new workspace runs omp in its own first tab instead of opening a second one" {
+  run vikunja_tasks dispatch 5
+  [ "$status" -eq 0 ]
+  grep -qx 'herdr tab rename w-new:t1 #5 Plan holiday' "$STUB_LOG"
+  grep -qx 'herdr agent start vikunja-5 --kind omp --pane w-new:p1' "$STUB_LOG"
+  run ! grep -q 'tab create' "$STUB_LOG"
 }
 
 @test "dispatch truncates a long title in the tab label" {
   run vikunja_tasks dispatch 9
   [ "$status" -eq 0 ]
-  label=$(sed -n 's/^herdr tab create .* --label \(.*\) --no-focus$/\1/p' "$STUB_LOG")
+  label=$(sed -n 's/^herdr tab rename [^ ]* \(.*\)$/\1/p' "$STUB_LOG")
   [ "${#label}" -eq 40 ]
   [[ $label == "#9 xxx"*"…" ]]
 }
@@ -144,8 +151,8 @@ vikunja_tasks() {
 @test "dispatch to a new workspace creates it even when one has that label" {
   run vikunja_tasks dispatch 3 --new-workspace curie
   [ "$status" -eq 0 ]
-  grep -qx "herdr workspace create --cwd $BATS_TEST_TMPDIR/project/curie --label curie --no-focus" "$STUB_LOG"
-  grep -qx "herdr tab create --workspace w-new --cwd $STUB_WORKTREES/vikunja-3 --label #3 Fix login --no-focus" "$STUB_LOG"
+  grep -qx "herdr workspace create --cwd $STUB_WORKTREES/vikunja-3 --label curie --no-focus" "$STUB_LOG"
+  run ! grep -q 'tab create' "$STUB_LOG"
   grep -qx 'herdr agent prompt vikunja-3 /vikunja-task 3' "$STUB_LOG"
 }
 
@@ -153,7 +160,7 @@ vikunja_tasks() {
   run vikunja_tasks dispatch 5 'go' --new-workspace 'Holiday plans'
   [ "$status" -eq 0 ]
   grep -qx "herdr workspace create --cwd $VIKUNJA_SCRATCH_DIR --label Holiday plans --no-focus" "$STUB_LOG"
-  grep -qx "herdr tab create --workspace w-new --cwd $VIKUNJA_SCRATCH_DIR --label #5 Plan holiday --no-focus" "$STUB_LOG"
+  grep -qx 'herdr tab rename w-new:t1 #5 Plan holiday' "$STUB_LOG"
 }
 
 @test "dispatch refuses an empty or multi-line new workspace label" {
